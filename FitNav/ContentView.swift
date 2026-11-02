@@ -1,0 +1,187 @@
+import CoreLocation
+import SwiftUI
+
+struct ContentView: View {
+    @StateObject private var location = LocationManager()
+    @StateObject private var nav = NavModel()
+    @State private var recenterToken = 0
+    @State private var showWatchPreview = false
+    @FocusState private var searchFocused: Bool
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            MapView(destination: nav.destination,
+                    route: nav.route?.coordinates ?? [],
+                    routeVersion: nav.routeVersion,
+                    recenterToken: recenterToken,
+                    userLocation: location.location?.coordinate,
+                    onPick: { coordinate in
+                        searchFocused = false
+                        nav.setDestination(coordinate, from: location.location)
+                    })
+                .ignoresSafeArea()
+
+            VStack(spacing: 8) {
+                searchBar
+                if !nav.results.isEmpty {
+                    resultsList
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+        }
+        .overlay(alignment: .bottomTrailing) {
+            Button {
+                recenterToken += 1
+            } label: {
+                Image(systemName: "location.fill")
+                    .font(.title3)
+                    .padding(14)
+                    .background(.regularMaterial, in: Circle())
+            }
+            .padding(.trailing, 16)
+            .padding(.bottom, nav.destination == nil ? 110 : 250)
+        }
+        .safeAreaInset(edge: .bottom) {
+            bottomPanel
+        }
+        .sheet(isPresented: $showWatchPreview) {
+            if let watchRoute = nav.watchRoute {
+                WatchPreviewView(route: watchRoute)
+                    .presentationDetents([.medium])
+            }
+        }
+        .onAppear { location.start() }
+    }
+
+    // MARK: Search
+
+    private var searchBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("Tìm địa điểm, địa chỉ...", text: $nav.searchText)
+                .focused($searchFocused)
+                .submitLabel(.search)
+                .onSubmit { nav.runSearch(near: location.location?.coordinate) }
+            if nav.isSearching {
+                ProgressView()
+            } else if !nav.searchText.isEmpty || nav.destination != nil {
+                Button {
+                    nav.clear()
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var resultsList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(nav.results) { place in
+                    Button {
+                        searchFocused = false
+                        nav.choose(place, from: location.location)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(place.name).foregroundStyle(.primary)
+                            if !place.detail.isEmpty {
+                                Text(place.detail).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, 12)
+                    }
+                    Divider()
+                }
+            }
+        }
+        .frame(maxHeight: 280)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    // MARK: Bottom panel
+
+    private var bottomPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if nav.destination == nil {
+                Text("Nhấn giữ trên bản đồ hoặc tìm địa chỉ để chọn điểm đến.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                Picker("Cách đi", selection: $nav.mode) {
+                    ForEach(TravelMode.allCases) { mode in
+                        Label(mode.label, systemImage: mode.symbol).tag(mode)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: nav.mode) { _ in nav.recalculate(from: location.location) }
+
+                routeSummary
+
+                HStack(spacing: 10) {
+                    Button {
+                        nav.sendToWatch()
+                    } label: {
+                        Label("Gửi sang đồng hồ", systemImage: "applewatch.radiowaves.left.and.right")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(nav.watchRoute == nil || nav.isSending)
+
+                    Button {
+                        showWatchPreview = true
+                    } label: {
+                        Image(systemName: "eye")
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(nav.watchRoute == nil)
+                }
+                .controlSize(.large)
+
+                if let status = nav.sendStatus {
+                    Text(status).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
+            if let error = nav.errorText {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+
+            Text("Bản đồ © OpenStreetMap, OpenFreeMap · Tìm đường OSRM")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+        }
+        .padding(16)
+        .background(.regularMaterial)
+    }
+
+    @ViewBuilder
+    private var routeSummary: some View {
+        if nav.isRouting {
+            HStack {
+                ProgressView()
+                Text("Đang tìm đường...")
+            }
+        } else if let route = nav.route {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(nav.destinationName).font(.headline).lineLimit(1)
+                Text("\(NavModel.distanceText(route.distance)) · \(NavModel.durationText(route.duration)) · \(route.turns.count) chỗ rẽ")
+                    .font(.subheadline)
+                if nav.usedDefaultStart {
+                    Text("Chưa có vị trí gần đó, đang xuất phát từ Hồ Hoàn Kiếm.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+                if nav.watchRoute == nil {
+                    Text("Đang chuẩn bị bản đồ cho đồng hồ...")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}

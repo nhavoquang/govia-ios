@@ -1,0 +1,35 @@
+name: FitNav
+options:
+  bundleIdPrefix: com.nhavo
+  deploymentTarget:
+    iOS: "16.0"
+packages:
+  MapLibre:
+    url: https://github.com/maplibre/maplibre-gl-native-distribution
+    from: 6.0.0
+targets:
+  FitNav:
+    type: application
+    platform: iOS
+    sources:
+      - FitNav
+    dependencies:
+      - package: MapLibre
+    info:
+      path: FitNav/Info.plist
+      properties:
+        CFBundleDisplayName: FitNav
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSLocationWhenInUseUsageDescription: "FitNav dùng vị trí của bạn để tìm đường và chỉ đường trên đồng hồ."
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nhavo.fitnav.ios
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+    scheme: {}
