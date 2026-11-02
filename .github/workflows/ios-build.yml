@@ -31,12 +31,18 @@ jobs:
             build | tee build.log | grep -E "error:|warning:|BUILD" || true
           grep -q "BUILD SUCCEEDED" build.log
 
+      - name: Zip simulator app (for Appetize.io or a Mac simulator)
+        run: |
+          cd build/Build/Products/Debug-iphonesimulator
+          ditto -c -k --sequesterRsrc --keepParent FitNav.app "$GITHUB_WORKSPACE/FitNav-simulator.zip"
+
       - name: Upload simulator app
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: FitNav-simulator-app
-          path: build/Build/Products/Debug-iphonesimulator/FitNav.app
+          name: FitNav-simulator
+          path: FitNav-simulator.zip
+          compression-level: 0
 
       - name: Upload build log
         if: always()
