@@ -62,14 +62,44 @@ final class NavModel: ObservableObject {
         }
     }
 
-    func runSearch(near: CLLocationCoordinate2D?) {
+    /// Text shared from Google Maps / Apple Maps (Share sheet, or a link pasted in the search box).
+    func openShared(_ text: String, from location: CLLocation?) {
+        results = []
+        errorText = nil
+        isSearching = true
+        searchText = "Đang mở link bản đồ..."
+        Task {
+            let resolved = await SharedLink.resolve(text)
+            isSearching = false
+            switch resolved {
+            case .place(let name, let coordinate):
+                searchText = name
+                setDestination(coordinate, name: name, from: location)
+            case .search(let query):
+                searchText = query
+                runSearch(near: location?.coordinate ?? Self.defaultStart, autoPick: true, from: location)
+            case nil:
+                searchText = ""
+                errorText = "Không đọc được địa điểm từ link này."
+            }
+        }
+    }
+
+    func runSearch(near: CLLocationCoordinate2D?, autoPick: Bool = false, from location: CLLocation? = nil) {
         let text = searchText
+        if SharedLink.looksShared(text) {
+            openShared(text, from: location)
+            return
+        }
         isSearching = true
         errorText = nil
         Task {
             do {
                 results = try await search.search(text, near: near ?? Self.defaultStart)
                 if results.isEmpty { errorText = "Không tìm thấy địa điểm nào." }
+                if autoPick, results.count == 1, let only = results.first {
+                    choose(only, from: location)
+                }
             } catch {
                 errorText = "Không tìm được: \(error.localizedDescription)"
             }

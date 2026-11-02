@@ -53,8 +53,26 @@ struct ContentView: View {
         }
         .onAppear { location.start() }
         .onOpenURL { url in
-            // Huawei Health returns here after the user authorizes GoVia.
-            nav.watchLink.handleOpenURL(url)
+            if url.scheme == "govia" {
+                openSharedURL(url)
+            } else {
+                // Huawei Health returns here after the user authorizes GoVia.
+                nav.watchLink.handleOpenURL(url)
+            }
+        }
+    }
+
+    /// govia://open?text=... comes from the GoVia share extension (Google Maps > Share > GoVia).
+    @MainActor private func openSharedURL(_ url: URL) {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard let text = items.first(where: { $0.name == "text" })?.value, !text.isEmpty else { return }
+        searchFocused = false
+        Task { @MainActor in
+            // On a cold start, give GPS a moment so the route starts from where you are.
+            for _ in 0..<15 where location.location == nil {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+            nav.openShared(text, from: location.location)
         }
     }
 
@@ -66,7 +84,7 @@ struct ContentView: View {
             TextField("Tìm địa điểm, địa chỉ...", text: $nav.searchText)
                 .focused($searchFocused)
                 .submitLabel(.search)
-                .onSubmit { nav.runSearch(near: location.location?.coordinate) }
+                .onSubmit { nav.runSearch(near: location.location?.coordinate, from: location.location) }
             if nav.isSearching {
                 ProgressView()
             } else if !nav.searchText.isEmpty || nav.destination != nil {

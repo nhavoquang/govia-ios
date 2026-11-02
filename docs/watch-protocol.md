@@ -26,3 +26,10 @@ Example:
 ```
 
 The watch app's side of this format is documented in the GoVia repository, docs/route-format.md. Never send malformed JSON: on lite wearables `JSON.parse` of a broken string can crash the app.
+
+## Opening a place from Google Maps
+
+The GoVia share extension (Google Maps or Apple Maps > Share > GoVia) opens the app with
+`govia://open?text=<shared text>`. `SharedLink` follows short links such as maps.app.goo.gl and reads
+the coordinates (`!3dLAT!4dLON`, `@LAT,LON` or `q=LAT,LON`). If there are none, it searches the
+shared name and address with Photon. A Google Maps link pasted into the search box works the same way.

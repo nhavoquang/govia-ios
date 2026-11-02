@@ -15,6 +15,7 @@ targets:
       - GoVia
     dependencies:
       - package: MapLibre
+      - target: GoViaShare
       # Downloaded by scripts/fetch-wearengine-sdk.sh (not committed).
       - framework: Vendor/WearEngineSDK.xcframework
         embed: true
@@ -33,6 +34,9 @@ targets:
           - huaweischeme
           - huaweihealthwearengine
         CFBundleURLTypes:
+          - CFBundleURLName: com.nhavo.govia.ios.share
+            CFBundleURLSchemes:
+              - govia
           - CFBundleURLName: com.nhavo.govia.ios.wearengine
             CFBundleURLSchemes:
               - "$(WE_CALLBACK_SCHEME)"
@@ -57,3 +61,31 @@ targets:
         WE_SCHEME_SECRET: ""
         WE_WATCH_FINGERPRINT: ""
     scheme: {}
+
+  GoViaShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - GoViaShare
+    info:
+      path: GoViaShare/Info.plist
+      properties:
+        CFBundleDisplayName: GoVia
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ShareViewController"
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nhavo.govia.ios.share
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        # Needed to open the GoVia app from the share sheet.
+        APPLICATION_EXTENSION_API_ONLY: NO
