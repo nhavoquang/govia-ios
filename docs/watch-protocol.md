@@ -11,6 +11,9 @@ Coordinates are integer metres relative to the origin `o` (the route start): x p
 | `route` | `k`, `p` flat list `x,y,x,y,...` | Route polyline; chunks are joined in `k` order. |
 | `roads` | `k`, `r` list of `[class, x,y, x,y, ...]` | Surrounding roads; class 1 = major, 0 = minor. A long road may arrive as several overlapping pieces. |
 | `reroute` (watch → phone) | `id`, `at` [lat, lon] | The watch is off the route; the phone should compute a new route from `at` and send it again. |
+| `ack` (watch → phone) | `id` | The watch received the whole route. |
+| `started` (watch → phone) | `id` | The user started navigation on the watch. |
+| `arrived` (watch → phone) | `id` | The watch reached the destination. |
 | `end` | `id` | All body messages sent; the watch checks it received `n` of them and starts navigating. |
 
 Example:

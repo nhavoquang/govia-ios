@@ -37,18 +37,29 @@ final class NavModel: ObservableObject {
         }
     }
 
-    /// The watch asks for a new route when the user leaves the current one:
-    /// {"t":"reroute","id":N,"at":[lat,lon]}
+    /// Messages from the watch (see docs/watch-protocol.md):
+    /// {"t":"ack","id":N} route received, {"t":"started","id":N} navigation started,
+    /// {"t":"reroute","id":N,"at":[lat,lon]} off route, {"t":"arrived","id":N} arrived.
     func handleWatchMessage(_ text: String) {
         guard let data = text.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              object["t"] as? String == "reroute",
-              let at = object["at"] as? [Double], at.count == 2,
-              destination != nil
+              let kind = object["t"] as? String
         else { return }
-        let here = CLLocation(latitude: at[0], longitude: at[1])
-        sendStatus = "Đồng hồ báo lệch đường, đang tìm đường mới..."
-        recalculate(from: here, thenSend: true)
+        switch kind {
+        case "ack":
+            sendStatus = "Đồng hồ đã nhận đủ lộ trình."
+        case "started":
+            sendStatus = "Đồng hồ đang chỉ đường."
+        case "arrived":
+            sendStatus = "Đồng hồ báo đã đến nơi."
+        case "reroute":
+            guard let at = object["at"] as? [Double], at.count == 2, destination != nil else { return }
+            let here = CLLocation(latitude: at[0], longitude: at[1])
+            sendStatus = "Đồng hồ báo lệch đường, đang tìm đường mới..."
+            recalculate(from: here, thenSend: true)
+        default:
+            break
+        }
     }
 
     func runSearch(near: CLLocationCoordinate2D?) {
