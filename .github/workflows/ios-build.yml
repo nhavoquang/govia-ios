@@ -44,9 +44,35 @@ jobs:
           path: FitNav-simulator.zip
           compression-level: 0
 
+      - name: Build unsigned iPhone app (.ipa for Sideloadly/AltStore)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project FitNav.xcodeproj \
+            -scheme FitNav \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build-device \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build | tee build-device.log | grep -E "error:|BUILD" || true
+          grep -q "BUILD SUCCEEDED" build-device.log
+          mkdir -p Payload
+          cp -R build-device/Build/Products/Release-iphoneos/FitNav.app Payload/
+          zip -qry FitNav-unsigned.ipa Payload
+
+      - name: Upload iPhone app
+        uses: actions/upload-artifact@v4
+        with:
+          name: FitNav-iphone-ipa
+          path: FitNav-unsigned.ipa
+          compression-level: 0
+
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: build-log
-          path: build.log
+          path: |
+            build.log
+            build-device.log
