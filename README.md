@@ -5,7 +5,7 @@ GoVia cho iPhone, đi kèm app GoVia trên đồng hồ Huawei (HarmonyOS lite w
 Tất cả dịch vụ đều miễn phí và mã nguồn mở:
 - Bản đồ: [MapLibre](https://maplibre.org) + vector tiles [OpenFreeMap](https://openfreemap.org), dữ liệu © OpenStreetMap.
 - Tìm địa chỉ: [Photon](https://photon.komoot.io).
-- Tìm đường: OSRM trên máy chủ FOSSGIS (routing.openstreetmap.de), hỗ trợ đi bộ, xe đạp và ô tô.
+- Tìm đường: OSRM trên máy chủ FOSSGIS (routing.openstreetmap.de), dùng hồ sơ ô tô cho cả xe máy và ô tô.
 - Đường xung quanh cho bản đồ đồng hồ: Overpass API.
 
 ## Cách dùng

@@ -6,7 +6,7 @@ final class NavModel: ObservableObject {
     /// Used when the phone has no position yet or is far away (for example in the iOS Simulator).
     static let defaultStart = CLLocationCoordinate2D(latitude: 21.0245, longitude: 105.8412)
 
-    @Published var mode: TravelMode = .foot
+    @Published var mode: TravelMode = .moto
     @Published var destination: CLLocationCoordinate2D?
     @Published var destinationName = ""
     @Published var route: RouteResult?

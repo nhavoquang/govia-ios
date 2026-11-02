@@ -1,29 +1,30 @@
 import CoreLocation
 import Foundation
 
-/// Travel modes served by the free FOSSGIS OSRM servers (routing.openstreetmap.de).
+/// Travel modes. Both use the car profile of the free FOSSGIS OSRM server (routing.openstreetmap.de),
+/// which has no motorbike profile; the watch uses the mode for its icon and ETA.
 enum TravelMode: String, CaseIterable, Identifiable {
-    case foot
-    case bike
+    case moto
     case car
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
-        case .foot: return "Đi bộ"
-        case .bike: return "Xe đạp"
-        case .car: return "Ô tô/xe máy"
+        case .moto: return "Xe máy"
+        case .car: return "Ô tô"
         }
     }
 
     var symbol: String {
         switch self {
-        case .foot: return "figure.walk"
-        case .bike: return "bicycle"
+        case .moto: return "scooter"
         case .car: return "car.fill"
         }
     }
+
+    /// OSRM profile on routing.openstreetmap.de.
+    var osrmProfile: String { "car" }
 }
 
 /// One maneuver: drive `distance` metres along the previous street, then do `direction` onto `street`.
@@ -68,7 +69,7 @@ struct RoutingService {
                mode: TravelMode) async throws -> RouteResult {
         let coords = String(format: "%.6f,%.6f;%.6f,%.6f",
                             start.longitude, start.latitude, end.longitude, end.latitude)
-        let path = "\(baseURL.absoluteString)/routed-\(mode.rawValue)/route/v1/driving/\(coords)"
+        let path = "\(baseURL.absoluteString)/routed-\(mode.osrmProfile)/route/v1/driving/\(coords)"
         guard let url = URL(string: path + "?overview=full&geometries=geojson&steps=true") else {
             throw RoutingError.noRoute
         }

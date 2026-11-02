@@ -22,8 +22,8 @@ struct WatchRoute {
     var turns: [Turn]
     var roads: [Road]
     var destinationName = ""
-    /// Travel mode for the watch ETA: "foot", "bike" or "car".
-    var mode = "foot"
+    /// Travel mode for the watch ETA: "moto" or "car".
+    var mode = "moto"
 }
 
 /// Converts a route into the watch format and splits it into small JSON messages.

@@ -23,7 +23,7 @@ struct RoadsService {
         let line = Self.thin(route, maxPoints: 120)
             .map { String(format: "%.5f,%.5f", $0.latitude, $0.longitude) }
             .joined(separator: ",")
-        let types = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|pedestrian|service|footway|cycleway|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link"
+        let types = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link"
         let query = """
         [out:json][timeout:25];
         way["highway"~"^(\(types))$"](around:\(radius),\(line));
