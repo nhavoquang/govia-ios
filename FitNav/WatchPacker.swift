@@ -21,6 +21,7 @@ struct WatchRoute {
     var route: [[Int]]
     var turns: [Turn]
     var roads: [Road]
+    var destinationName = ""
 }
 
 /// Converts a route into the watch format and splits it into small JSON messages.
@@ -160,9 +161,15 @@ enum WatchPacker {
             return pieces
         })
 
-        let header = "{\"t\":\"start\",\"v\":\(formatVersion),\"id\":\(routeId)"
-            + ",\"o\":[\(String(format: "%.6f", route.origin.latitude)),\(String(format: "%.6f", route.origin.longitude))]"
-            + ",\"m\":\(route.totalMeters),\"s\":\(route.durationSeconds),\"n\":\(body.count)}"
+        let lat = String(format: "%.6f", route.origin.latitude)
+        let lon = String(format: "%.6f", route.origin.longitude)
+        var header = "{\"t\":\"start\",\"v\":\(formatVersion),\"id\":\(routeId)"
+        header += ",\"o\":[\(lat),\(lon)]"
+        header += ",\"m\":\(route.totalMeters),\"s\":\(route.durationSeconds),\"n\":\(body.count)"
+        if !route.destinationName.isEmpty {
+            header += ",\"dst\":" + json(String(route.destinationName.prefix(40)))
+        }
+        header += "}"
         return [header] + body + ["{\"t\":\"end\",\"id\":\(routeId)}"]
     }
 

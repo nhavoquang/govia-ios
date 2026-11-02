@@ -6,10 +6,11 @@ Coordinates are integer metres relative to the origin `o` (the route start): x p
 
 | t | fields | meaning |
 |---|--------|---------|
-| `start` | `v` format version, `id` route id, `o` [lat, lon], `m` total metres, `s` seconds, `n` number of body messages | Resets the watch's route buffer. |
+| `start` | `v` format version, `id` route id, `o` [lat, lon], `m` total metres, `s` seconds, `n` number of body messages, optional `dst` destination name (≤ 40 characters) | Resets the watch's route buffer. |
 | `turns` | `k` chunk index, `d` list of `[direction, metres, at, "street"]` | `direction`: left, right, sharp_left, sharp_right, straight, uturn, arrive. Drive `metres` from the previous turn, then turn onto `street`. `at` is the index into the route points. |
 | `route` | `k`, `p` flat list `x,y,x,y,...` | Route polyline; chunks are joined in `k` order. |
 | `roads` | `k`, `r` list of `[class, x,y, x,y, ...]` | Surrounding roads; class 1 = major, 0 = minor. A long road may arrive as several overlapping pieces. |
+| `reroute` (watch → phone) | `id`, `at` [lat, lon] | The watch is off the route; the phone should compute a new route from `at` and send it again. |
 | `end` | `id` | All body messages sent; the watch checks it received `n` of them and starts navigating. |
 
 Example:
@@ -20,3 +21,5 @@ Example:
 {"t":"roads","k":0,"r":[[1,-120,40,-80,42],[0,10,5,14,60]]}
 {"t":"end","id":3}
 ```
+
+The watch app's side of this format is documented in the FitNav repository, docs/route-format.md. Never send malformed JSON: on lite wearables `JSON.parse` of a broken string can crash the app.

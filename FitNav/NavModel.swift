@@ -91,7 +91,9 @@ final class NavModel: ObservableObject {
                 // Surrounding roads for the watch map; the route still works without them.
                 let roads = (try? await roadsService.roads(along: result.coordinates)) ?? []
                 if Task.isCancelled { return }
-                watchRoute = WatchPacker.build(route: result, roads: roads)
+                var packed = WatchPacker.build(route: result, roads: roads)
+                packed?.destinationName = destinationName
+                watchRoute = packed
             } catch {
                 if Task.isCancelled { return }
                 isRouting = false
