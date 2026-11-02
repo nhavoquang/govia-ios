@@ -15,6 +15,9 @@ targets:
       - FitNav
     dependencies:
       - package: MapLibre
+      # Downloaded by scripts/fetch-wearengine-sdk.sh (not committed).
+      - framework: Vendor/WearEngineSDK.xcframework
+        embed: true
     info:
       path: FitNav/Info.plist
       properties:
@@ -25,6 +28,19 @@ targets:
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
         NSLocationWhenInUseUsageDescription: "FitNav dùng vị trí của bạn để tìm đường và chỉ đường trên đồng hồ."
+        NSBluetoothAlwaysUsageDescription: "FitNav dùng Bluetooth để gửi lộ trình sang đồng hồ Huawei."
+        LSApplicationQueriesSchemes:
+          - huaweischeme
+          - huaweihealthwearengine
+        CFBundleURLTypes:
+          - CFBundleURLName: com.nhavo.fitnav.ios.wearengine
+            CFBundleURLSchemes:
+              - "$(WE_CALLBACK_SCHEME)"
+        WEClientId: "$(WE_CLIENT_ID)"
+        WEClientSecret: "$(WE_CLIENT_SECRET)"
+        WESchemeSecret: "$(WE_SCHEME_SECRET)"
+        WECallbackScheme: "$(WE_CALLBACK_SCHEME)"
+        WEWatchFingerprint: "$(WE_WATCH_FINGERPRINT)"
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.nhavo.fitnav.ios
@@ -32,4 +48,11 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_OBJC_BRIDGING_HEADER: FitNav/FitNav-Bridging-Header.h
+        # Wear Engine values: filled from GitHub Actions secrets at build time.
+        WE_CALLBACK_SCHEME: fitnav-wearengine
+        WE_CLIENT_ID: ""
+        WE_CLIENT_SECRET: ""
+        WE_SCHEME_SECRET: ""
+        WE_WATCH_FINGERPRINT: ""
     scheme: {}

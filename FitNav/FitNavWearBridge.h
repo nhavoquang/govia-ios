@@ -1,0 +1,54 @@
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+/// Thin Objective-C wrapper around Huawei Wear Engine (iOS SDK 1.0.0.305).
+/// Written in Objective-C so it calls the SDK's selectors exactly as documented.
+/// When the SDK is not linked, every call fails with code -1 and `isSDKAvailable` is NO.
+@interface FitNavWearBridge : NSObject
+
++ (BOOL)isSDKAvailable NS_SWIFT_NAME(isSDKAvailable());
+
+/// Opens the Huawei Health app for the user to authorize FitNav; the result comes back via the callback URL scheme.
++ (void)authWithClientId:(NSString *)clientId
+            clientSecret:(NSString *)clientSecret
+                  scheme:(NSString *)scheme
+            schemeSecret:(NSString *)schemeSecret
+                  srcPkg:(NSString *)srcPkg
+                 destPkg:(NSString *)destPkg
+              completion:(void (^)(BOOL ok, NSInteger code))completion
+    NS_SWIFT_NAME(auth(clientId:clientSecret:scheme:schemeSecret:srcPkg:destPkg:completion:));
+
+/// Forward URLs opened with the callback scheme. Returns YES if the SDK was given the URL.
++ (BOOL)handleOpenURL:(NSURL *)url NS_SWIFT_NAME(handleOpenURL(_:));
+
+/// Finds the paired watch (connected one first) and remembers it for later calls.
++ (void)findWatch:(void (^)(NSString * _Nullable name, NSInteger code))completion NS_SWIFT_NAME(findWatch(completion:));
+
+/// Asks whether the watch app is installed/running. Codes: 200 not installed, 201 not running, 202 running.
++ (void)pingWatchAppSrcPkg:(NSString *)srcPkg
+                   destPkg:(NSString *)destPkg
+                completion:(void (^)(NSInteger code))completion
+    NS_SWIFT_NAME(pingWatchApp(srcPkg:destPkg:completion:));
+
+/// Sends one text message (max 1 KB). Completion is called once; code 207 or 0 means success.
++ (void)sendText:(NSString *)text
+          srcPkg:(NSString *)srcPkg
+           srcFp:(NSString *)srcFp
+         destPkg:(NSString *)destPkg
+          destFp:(NSString *)destFp
+      completion:(void (^)(NSInteger code))completion
+    NS_SWIFT_NAME(send(text:srcPkg:srcFp:destPkg:destFp:completion:));
+
+/// Receives text messages from the watch app.
++ (void)registerReceiverSrcPkg:(NSString *)srcPkg
+                         srcFp:(NSString *)srcFp
+                       destPkg:(NSString *)destPkg
+                        destFp:(NSString *)destFp
+                     onMessage:(void (^)(NSString *text))onMessage
+                    completion:(void (^)(NSInteger code))completion
+    NS_SWIFT_NAME(registerReceiver(srcPkg:srcFp:destPkg:destFp:onMessage:completion:));
+
+@end
+
+NS_ASSUME_NONNULL_END

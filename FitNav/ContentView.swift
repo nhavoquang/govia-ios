@@ -52,6 +52,10 @@ struct ContentView: View {
             }
         }
         .onAppear { location.start() }
+        .onOpenURL { url in
+            // Huawei Health returns here after the user authorizes FitNav.
+            nav.watchLink.handleOpenURL(url)
+        }
     }
 
     // MARK: Search
@@ -142,6 +146,8 @@ struct ContentView: View {
                 }
                 .controlSize(.large)
 
+                WatchStatusRow(link: nav.watchLink)
+
                 if let status = nav.sendStatus {
                     Text(status).font(.caption).foregroundStyle(.secondary)
                 }
@@ -180,6 +186,34 @@ struct ContentView: View {
                     Text("Đang chuẩn bị bản đồ cho đồng hồ...")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+}
+
+/// Shows whether the watch is reachable and lets the user connect.
+struct WatchStatusRow: View {
+    @ObservedObject var link: HuaweiWatchLink
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: link.watchName == nil ? "applewatch.slash" : "applewatch")
+                .foregroundStyle(link.watchName == nil ? Color.secondary : Color.green)
+            Text(link.setupProblem ?? link.statusText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            if link.setupProblem == nil {
+                if link.isBusy {
+                    ProgressView()
+                } else {
+                    Button("Kết nối") {
+                        Task { await link.connect() }
+                    }
+                    .font(.caption)
+                    .buttonStyle(.bordered)
                 }
             }
         }

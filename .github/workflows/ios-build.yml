@@ -8,11 +8,21 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 30
+    env:
+      # Set these in GitHub > Settings > Secrets and variables > Actions once Huawei approves Wear Engine.
+      WE_SETTINGS: >-
+        WE_CLIENT_ID=${{ secrets.WE_CLIENT_ID }}
+        WE_CLIENT_SECRET=${{ secrets.WE_CLIENT_SECRET }}
+        WE_SCHEME_SECRET=${{ secrets.WE_SCHEME_SECRET }}
+        WE_WATCH_FINGERPRINT=${{ secrets.WE_WATCH_FINGERPRINT }}
     steps:
       - uses: actions/checkout@v4
 
       - name: Install XcodeGen
         run: brew install xcodegen
+
+      - name: Download Huawei Wear Engine SDK
+        run: ./scripts/fetch-wearengine-sdk.sh
 
       - name: Generate Xcode project
         run: xcodegen generate
@@ -28,6 +38,7 @@ jobs:
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
+            $WE_SETTINGS \
             build | tee build.log | grep -E "error:|warning:|BUILD" || true
           grep -q "BUILD SUCCEEDED" build.log
 
@@ -55,6 +66,7 @@ jobs:
             -destination 'generic/platform=iOS' \
             -derivedDataPath build-device \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            $WE_SETTINGS \
             build | tee build-device.log | grep -E "error:|BUILD" || true
           grep -q "BUILD SUCCEEDED" build-device.log
           mkdir -p Payload

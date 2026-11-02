@@ -26,9 +26,30 @@ final class NavModel: ObservableObject {
     private let routing = RoutingService()
     private let search = PlaceSearch()
     private let roadsService = RoadsService()
-    private let watch: WatchLink = PreviewWatchLink()
+    let watchLink = HuaweiWatchLink()
+    private let preview = PreviewWatchLink()
     private var routeTask: Task<Void, Never>?
     private var routeCounter = 0
+
+    init() {
+        watchLink.onMessage = { [weak self] text in
+            self?.handleWatchMessage(text)
+        }
+    }
+
+    /// The watch asks for a new route when the user leaves the current one:
+    /// {"t":"reroute","id":N,"at":[lat,lon]}
+    func handleWatchMessage(_ text: String) {
+        guard let data = text.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              object["t"] as? String == "reroute",
+              let at = object["at"] as? [Double], at.count == 2,
+              destination != nil
+        else { return }
+        let here = CLLocation(latitude: at[0], longitude: at[1])
+        sendStatus = "Đồng hồ báo lệch đường, đang tìm đường mới..."
+        recalculate(from: here, thenSend: true)
+    }
 
     func runSearch(near: CLLocationCoordinate2D?) {
         let text = searchText
@@ -70,7 +91,7 @@ final class NavModel: ObservableObject {
         results = []
     }
 
-    func recalculate(from location: CLLocation?) {
+    func recalculate(from location: CLLocation?, thenSend: Bool = false) {
         guard let destination else { return }
         let start = startPoint(location, destination: destination)
         let mode = self.mode
@@ -94,6 +115,9 @@ final class NavModel: ObservableObject {
                 var packed = WatchPacker.build(route: result, roads: roads)
                 packed?.destinationName = destinationName
                 watchRoute = packed
+                if thenSend && packed != nil {
+                    sendToWatch()
+                }
             } catch {
                 if Task.isCancelled { return }
                 isRouting = false
@@ -108,13 +132,16 @@ final class NavModel: ObservableObject {
         let messages = WatchPacker.messages(for: watchRoute, routeId: routeCounter)
         let bytes = messages.reduce(0) { $0 + $1.utf8.count }
         isSending = true
+        let useWatch = watchLink.canUse
         Task {
             do {
-                try await watch.send(messages)
-                if watch.isRealDevice {
+                if useWatch {
+                    try await watchLink.send(messages)
                     sendStatus = "Đã gửi sang đồng hồ (\(messages.count) gói, \(Self.kb(bytes)))."
                 } else {
-                    sendStatus = "Đã đóng gói \(messages.count) gói tin (\(Self.kb(bytes))). Gửi thật qua Wear Engine sẽ có khi thêm SDK Huawei."
+                    try await preview.send(messages)
+                    let reason = watchLink.setupProblem ?? ""
+                    sendStatus = "Đã đóng gói \(messages.count) gói tin (\(Self.kb(bytes))), chưa gửi thật. \(reason)"
                 }
             } catch {
                 sendStatus = "Gửi thất bại: \(error.localizedDescription)"
