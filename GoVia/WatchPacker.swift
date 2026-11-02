@@ -22,6 +22,8 @@ struct WatchRoute {
     var turns: [Turn]
     var roads: [Road]
     var destinationName = ""
+    /// Travel mode for the watch ETA: "foot", "bike" or "car".
+    var mode = "foot"
 }
 
 /// Converts a route into the watch format and splits it into small JSON messages.
@@ -169,6 +171,7 @@ enum WatchPacker {
         if !route.destinationName.isEmpty {
             header += ",\"dst\":" + json(String(route.destinationName.prefix(40)))
         }
+        header += ",\"md\":\"\(route.mode)\""
         header += "}"
         return [header] + body + ["{\"t\":\"end\",\"id\":\(routeId)}"]
     }

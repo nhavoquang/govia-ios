@@ -114,6 +114,7 @@ final class NavModel: ObservableObject {
                 if Task.isCancelled { return }
                 var packed = WatchPacker.build(route: result, roads: roads)
                 packed?.destinationName = destinationName
+                packed?.mode = mode.rawValue
                 watchRoute = packed
                 if thenSend && packed != nil {
                     sendToWatch()
