@@ -1,3 +1,4 @@
+import ObjectiveC
 import UIKit
 import UniformTypeIdentifiers
 
@@ -73,12 +74,17 @@ final class ShareViewController: UIViewController {
         return unique.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Extensions cannot use UIApplication.shared; walk the responder chain to reach the app.
+    /// Extensions cannot call UIApplication.open directly; find the app in the responder chain
+    /// and call -openURL:options:completionHandler: through the Objective-C runtime.
     private func openContainingApp(_ url: URL) -> Bool {
+        let selector = NSSelectorFromString("openURL:options:completionHandler:")
         var responder: UIResponder? = self
         while let current = responder {
-            if let application = current as? UIApplication {
-                application.open(url, options: [:], completionHandler: nil)
+            if current is UIApplication,
+               let method = class_getInstanceMethod(type(of: current), selector) {
+                typealias OpenURL = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, AnyObject?) -> Void
+                let open = unsafeBitCast(method_getImplementation(method), to: OpenURL.self)
+                open(current, selector, url as NSURL, NSDictionary(), nil)
                 return true
             }
             responder = current.next

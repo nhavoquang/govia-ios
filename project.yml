@@ -87,5 +87,3 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
-        # Needed to open the GoVia app from the share sheet.
-        APPLICATION_EXTENSION_API_ONLY: NO
