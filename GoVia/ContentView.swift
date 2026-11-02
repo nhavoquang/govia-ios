@@ -53,7 +53,7 @@ struct ContentView: View {
         }
         .onAppear { location.start() }
         .onOpenURL { url in
-            // Huawei Health returns here after the user authorizes FitNav.
+            // Huawei Health returns here after the user authorizes GoVia.
             nav.watchLink.handleOpenURL(url)
         }
     }

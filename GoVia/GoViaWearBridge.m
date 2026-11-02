@@ -1,13 +1,13 @@
-#import "FitNavWearBridge.h"
+#import "GoViaWearBridge.h"
 
 #if __has_include(<WearEngineSDK/WearEngineSDK.h>)
 #import <WearEngineSDK/WearEngineSDK.h>
-#define FITNAV_HAS_WEAR_ENGINE 1
+#define GOVIA_HAS_WEAR_ENGINE 1
 #else
-#define FITNAV_HAS_WEAR_ENGINE 0
+#define GOVIA_HAS_WEAR_ENGINE 0
 #endif
 
-#if FITNAV_HAS_WEAR_ENGINE
+#if GOVIA_HAS_WEAR_ENGINE
 static WESDevice *gWatch = nil;
 
 static WESIdentityInfo *FNIdentity(NSString *pkg, NSString *fp) {
@@ -26,10 +26,10 @@ static void FNMain(dispatch_block_t block) {
     }
 }
 
-@implementation FitNavWearBridge
+@implementation GoViaWearBridge
 
 + (BOOL)isSDKAvailable {
-    return FITNAV_HAS_WEAR_ENGINE ? YES : NO;
+    return GOVIA_HAS_WEAR_ENGINE ? YES : NO;
 }
 
 + (void)authWithClientId:(NSString *)clientId
@@ -39,7 +39,7 @@ static void FNMain(dispatch_block_t block) {
                   srcPkg:(NSString *)srcPkg
                  destPkg:(NSString *)destPkg
               completion:(void (^)(BOOL, NSInteger))completion {
-#if FITNAV_HAS_WEAR_ENGINE
+#if GOVIA_HAS_WEAR_ENGINE
     [[HiWear getAuthClient] authWithClientId:clientId
                                       scheme:scheme
                                 schemeSecret:schemeSecret
@@ -55,7 +55,7 @@ static void FNMain(dispatch_block_t block) {
 }
 
 + (BOOL)handleOpenURL:(NSURL *)url {
-#if FITNAV_HAS_WEAR_ENGINE
+#if GOVIA_HAS_WEAR_ENGINE
     [[HiWear getAuthClient] processAuthResultWith:url];
     return YES;
 #else
@@ -64,7 +64,7 @@ static void FNMain(dispatch_block_t block) {
 }
 
 + (void)findWatch:(void (^)(NSString * _Nullable, NSInteger))completion {
-#if FITNAV_HAS_WEAR_ENGINE
+#if GOVIA_HAS_WEAR_ENGINE
     [[HiWear getDeviceClient] getCommonDevices:^(WearEngineServerErrorCode status, NSArray<WESDevice *> *deviceArr) {
         WESDevice *pick = nil;
         for (WESDevice *device in deviceArr) {
@@ -88,7 +88,7 @@ static void FNMain(dispatch_block_t block) {
 + (void)pingWatchAppSrcPkg:(NSString *)srcPkg
                    destPkg:(NSString *)destPkg
                 completion:(void (^)(NSInteger))completion {
-#if FITNAV_HAS_WEAR_ENGINE
+#if GOVIA_HAS_WEAR_ENGINE
     if (gWatch == nil) {
         completion(4);
         return;
@@ -110,7 +110,7 @@ static void FNMain(dispatch_block_t block) {
          destPkg:(NSString *)destPkg
           destFp:(NSString *)destFp
       completion:(void (^)(NSInteger))completion {
-#if FITNAV_HAS_WEAR_ENGINE
+#if GOVIA_HAS_WEAR_ENGINE
     if (gWatch == nil) {
         completion(4);
         return;
@@ -146,7 +146,7 @@ static void FNMain(dispatch_block_t block) {
                         destFp:(NSString *)destFp
                      onMessage:(void (^)(NSString *))onMessage
                     completion:(void (^)(NSInteger))completion {
-#if FITNAV_HAS_WEAR_ENGINE
+#if GOVIA_HAS_WEAR_ENGINE
     if (gWatch == nil) {
         completion(4);
         return;

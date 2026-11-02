@@ -164,5 +164,5 @@ private struct OSRMResponse: Decodable {
 
 enum HTTP {
     /// Public OSM services ask for an identifying User-Agent.
-    static let userAgent = "FitNav-iOS/0.1 (personal turn-by-turn app for Huawei watches)"
+    static let userAgent = "GoVia-iOS/0.1 (personal turn-by-turn app for Huawei watches)"
 }

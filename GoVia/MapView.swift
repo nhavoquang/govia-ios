@@ -55,16 +55,16 @@ struct MapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
-            let source = MLNShapeSource(identifier: "fitnav-route", shape: nil, options: nil)
+            let source = MLNShapeSource(identifier: "govia-route", shape: nil, options: nil)
             style.addSource(source)
 
-            let casing = MLNLineStyleLayer(identifier: "fitnav-route-casing", source: source)
+            let casing = MLNLineStyleLayer(identifier: "govia-route-casing", source: source)
             casing.lineColor = NSExpression(forConstantValue: UIColor(red: 0.05, green: 0.28, blue: 0.63, alpha: 1))
             casing.lineWidth = NSExpression(forConstantValue: 10)
             casing.lineCap = NSExpression(forConstantValue: "round")
             casing.lineJoin = NSExpression(forConstantValue: "round")
 
-            let line = MLNLineStyleLayer(identifier: "fitnav-route-line", source: source)
+            let line = MLNLineStyleLayer(identifier: "govia-route-line", source: source)
             line.lineColor = NSExpression(forConstantValue: UIColor(red: 0.16, green: 0.6, blue: 1.0, alpha: 1))
             line.lineWidth = NSExpression(forConstantValue: 6)
             line.lineCap = NSExpression(forConstantValue: "round")
@@ -115,7 +115,7 @@ struct MapView: UIViewRepresentable {
             // Route line.
             guard styleReady,
                   parent.routeVersion != shownRouteVersion,
-                  let source = map.style?.source(withIdentifier: "fitnav-route") as? MLNShapeSource
+                  let source = map.style?.source(withIdentifier: "govia-route") as? MLNShapeSource
             else { return }
             shownRouteVersion = parent.routeVersion
 

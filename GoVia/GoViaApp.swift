@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct FitNavApp: App {
+struct GoViaApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView()

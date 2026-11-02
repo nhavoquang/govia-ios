@@ -4,11 +4,11 @@ import Foundation
 /// Credentials come from build settings (GitHub Actions secrets) through Info.plist,
 /// so nothing secret is stored in the repository.
 struct WearEngineConfig {
-    static let phonePackage = "com.nhavo.fitnav.ios"
+    static let phonePackage = "com.nhavo.govia.ios"
     /// iOS apps have no signing fingerprint; Huawei accepts any string as long as the watch's
     /// config.json supportLists uses the same one.
-    static let phoneFingerprint = "FITNAV_IOS_PEER_V1"
-    static let watchPackage = "com.nhavo.fitnav"
+    static let phoneFingerprint = "GOVIA_IOS_PEER_V1"
+    static let watchPackage = "com.nhavo.govia"
 
     var clientId: String
     var clientSecret: String
@@ -27,7 +27,7 @@ struct WearEngineConfig {
         return WearEngineConfig(clientId: value("WEClientId"),
                                 clientSecret: value("WEClientSecret"),
                                 schemeSecret: value("WESchemeSecret"),
-                                callbackScheme: scheme.isEmpty ? "fitnav-wearengine" : scheme,
+                                callbackScheme: scheme.isEmpty ? "govia-wearengine" : scheme,
                                 watchFingerprint: value("WEWatchFingerprint"))
     }
 
@@ -67,9 +67,9 @@ enum WatchStatus {
         case 16: return "đồng hồ đang mất kết nối"
         case 21: return "Bluetooth đang tắt"
         case 22: return "chưa cho phép Bluetooth"
-        case 200: return "chưa cài FitNav trên đồng hồ"
-        case 201: return "FitNav trên đồng hồ chưa mở"
-        case 202: return "FitNav trên đồng hồ đang chạy"
+        case 200: return "chưa cài GoVia trên đồng hồ"
+        case 201: return "GoVia trên đồng hồ chưa mở"
+        case 202: return "GoVia trên đồng hồ đang chạy"
         case 212: return "chưa cài Huawei Health"
         case 216: return "thông tin Wear Engine không khớp"
         case 218: return "lỗi mạng"
@@ -79,7 +79,7 @@ enum WatchStatus {
     }
 }
 
-/// Sends route messages to the FitNav watch app through Huawei Health (Wear Engine P2P).
+/// Sends route messages to the GoVia watch app through Huawei Health (Wear Engine P2P).
 @MainActor
 final class HuaweiWatchLink: ObservableObject, WatchLink {
     @Published private(set) var statusText = "Chưa kết nối đồng hồ"
@@ -95,10 +95,10 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
 
     nonisolated var isRealDevice: Bool { true }
 
-    var canUse: Bool { FitNavWearBridge.isSDKAvailable() && config.missing.isEmpty }
+    var canUse: Bool { GoViaWearBridge.isSDKAvailable() && config.missing.isEmpty }
 
     var setupProblem: String? {
-        if !FitNavWearBridge.isSDKAvailable() {
+        if !GoViaWearBridge.isSDKAvailable() {
             return "Bản build này chưa có Wear Engine SDK."
         }
         if !config.missing.isEmpty {
@@ -109,7 +109,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     }
 
     func handleOpenURL(_ url: URL) {
-        _ = FitNavWearBridge.handleOpenURL(url)
+        _ = GoViaWearBridge.handleOpenURL(url)
     }
 
     /// Authorizes with Huawei Health (first time), finds the watch and checks the watch app.
@@ -168,7 +168,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
 
     private func auth() async -> (Bool, Int) {
         await withCheckedContinuation { continuation in
-            FitNavWearBridge.auth(clientId: config.clientId,
+            GoViaWearBridge.auth(clientId: config.clientId,
                                   clientSecret: config.clientSecret,
                                   scheme: config.callbackScheme,
                                   schemeSecret: config.schemeSecret,
@@ -182,7 +182,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
 
     private func findWatch() async -> (String?, Int) {
         await withCheckedContinuation { continuation in
-            FitNavWearBridge.findWatch(completion: { name, code in
+            GoViaWearBridge.findWatch(completion: { name, code in
                 continuation.resume(returning: (name, code))
             })
         }
@@ -190,7 +190,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
 
     private func pingApp() async -> Int {
         await withCheckedContinuation { continuation in
-            FitNavWearBridge.pingWatchApp(srcPkg: WearEngineConfig.phonePackage,
+            GoViaWearBridge.pingWatchApp(srcPkg: WearEngineConfig.phonePackage,
                                           destPkg: WearEngineConfig.watchPackage,
                                           completion: { code in
                 continuation.resume(returning: code)
@@ -200,7 +200,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
 
     private func sendOne(_ text: String) async -> Int {
         await withCheckedContinuation { continuation in
-            FitNavWearBridge.send(text: text,
+            GoViaWearBridge.send(text: text,
                                   srcPkg: WearEngineConfig.phonePackage,
                                   srcFp: WearEngineConfig.phoneFingerprint,
                                   destPkg: WearEngineConfig.watchPackage,
@@ -214,7 +214,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     private func registerReceiver() async -> Int {
         await withCheckedContinuation { continuation in
             // Messages travel from the watch (source) to the phone (destination).
-            FitNavWearBridge.registerReceiver(srcPkg: WearEngineConfig.watchPackage,
+            GoViaWearBridge.registerReceiver(srcPkg: WearEngineConfig.watchPackage,
                                                     srcFp: config.watchFingerprint,
                                                     destPkg: WearEngineConfig.phonePackage,
                                                     destFp: WearEngineConfig.phoneFingerprint,

@@ -1,6 +1,6 @@
-# FitNav iOS
+# GoVia (iPhone)
 
-App iPhone đi kèm FitNav trên Huawei Watch Fit 4: chọn điểm đến trên bản đồ, tìm đường, rồi gửi lộ trình sang đồng hồ.
+GoVia cho iPhone, đi kèm app GoVia trên đồng hồ Huawei (HarmonyOS lite wearable): chọn điểm đến trên bản đồ, tìm đường, rồi gửi lộ trình sang đồng hồ.
 
 Tất cả dịch vụ đều miễn phí và mã nguồn mở:
 - Bản đồ: [MapLibre](https://maplibre.org) + vector tiles [OpenFreeMap](https://openfreemap.org), dữ liệu © OpenStreetMap.
@@ -21,7 +21,7 @@ Nếu có Mac:
 ```
 brew install xcodegen
 xcodegen generate
-open FitNav.xcodeproj
+open GoVia.xcodeproj
 ```
 
 ## Việc tiếp theo

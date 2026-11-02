@@ -1,7 +1,7 @@
 import Foundation
 
 /// Sends route messages to the watch.
-/// The real implementation will use Huawei Wear Engine (P2P messages to com.nhavo.fitnav).
+/// The real implementation will use Huawei Wear Engine (P2P messages to com.nhavo.govia).
 /// Until the Wear Engine SDK is added, `PreviewWatchLink` only records what would be sent.
 protocol WatchLink {
     var isRealDevice: Bool { get }

@@ -1,4 +1,4 @@
-name: FitNav
+name: GoVia
 options:
   bundleIdPrefix: com.nhavo
   deploymentTarget:
@@ -8,32 +8,32 @@ packages:
     url: https://github.com/maplibre/maplibre-gl-native-distribution
     from: 6.0.0
 targets:
-  FitNav:
+  GoVia:
     type: application
     platform: iOS
     sources:
-      - FitNav
+      - GoVia
     dependencies:
       - package: MapLibre
       # Downloaded by scripts/fetch-wearengine-sdk.sh (not committed).
       - framework: Vendor/WearEngineSDK.xcframework
         embed: true
     info:
-      path: FitNav/Info.plist
+      path: GoVia/Info.plist
       properties:
-        CFBundleDisplayName: FitNav
+        CFBundleDisplayName: GoVia
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-        NSLocationWhenInUseUsageDescription: "FitNav dùng vị trí của bạn để tìm đường và chỉ đường trên đồng hồ."
-        NSBluetoothAlwaysUsageDescription: "FitNav dùng Bluetooth để gửi lộ trình sang đồng hồ Huawei."
+        NSLocationWhenInUseUsageDescription: "GoVia dùng vị trí của bạn để tìm đường và chỉ đường trên đồng hồ."
+        NSBluetoothAlwaysUsageDescription: "GoVia dùng Bluetooth để gửi lộ trình sang đồng hồ Huawei."
         LSApplicationQueriesSchemes:
           - huaweischeme
           - huaweihealthwearengine
         CFBundleURLTypes:
-          - CFBundleURLName: com.nhavo.fitnav.ios.wearengine
+          - CFBundleURLName: com.nhavo.govia.ios.wearengine
             CFBundleURLSchemes:
               - "$(WE_CALLBACK_SCHEME)"
         WEClientId: "$(WE_CLIENT_ID)"
@@ -43,14 +43,14 @@ targets:
         WEWatchFingerprint: "$(WE_WATCH_FINGERPRINT)"
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.nhavo.fitnav.ios
+        PRODUCT_BUNDLE_IDENTIFIER: com.nhavo.govia.ios
         MARKETING_VERSION: "0.1.0"
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
-        SWIFT_OBJC_BRIDGING_HEADER: FitNav/FitNav-Bridging-Header.h
+        SWIFT_OBJC_BRIDGING_HEADER: GoVia/GoVia-Bridging-Header.h
         # Wear Engine values: filled from GitHub Actions secrets at build time.
-        WE_CALLBACK_SCHEME: fitnav-wearengine
+        WE_CALLBACK_SCHEME: govia-wearengine
         WE_CLIENT_ID: ""
         WE_CLIENT_SECRET: ""
         WE_SCHEME_SECRET: ""

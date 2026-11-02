@@ -1,0 +1,37 @@
+# Chính sách quyền riêng tư của GoVia / GoVia Privacy Policy
+
+Cập nhật / Last updated: 2026-11-02
+
+GoVia gồm một app trên đồng hồ Huawei và một app trên iPhone. GoVia không có tài khoản người dùng, không quảng cáo, không dùng công cụ thống kê, và không bán hay chia sẻ dữ liệu cá nhân.
+
+## Tiếng Việt
+
+**App trên đồng hồ**
+- Dùng vị trí GPS của đồng hồ để chỉ đường. Vị trí chỉ được xử lý trên đồng hồ, không gửi lên Internet và không được lưu lại sau khi kết thúc chỉ đường.
+- Bản đồ và việc tìm đường trên đồng hồ chạy offline, bằng dữ liệu OpenStreetMap có sẵn trong app.
+- Nếu bạn dùng app iPhone, đồng hồ nhận lộ trình từ iPhone qua dịch vụ HUAWEI Wear Engine (Bluetooth, qua app Huawei Health). Khi bạn đi lệch đường, đồng hồ có thể gửi vị trí hiện tại sang iPhone để tính lại đường.
+
+**App trên iPhone**
+- Dùng vị trí của iPhone để hiện bạn trên bản đồ và làm điểm xuất phát.
+- Để hiện bản đồ, tìm địa chỉ và tìm đường, app gửi yêu cầu tới các dịch vụ bản đồ mở: OpenFreeMap (ô bản đồ), Photon (tìm địa chỉ), OSRM tại routing.openstreetmap.de (tìm đường) và Overpass API (đường xung quanh). Các yêu cầu này chứa từ khoá tìm kiếm hoặc toạ độ điểm đi và điểm đến, nhưng không chứa tên, email hay mã định danh của bạn. Các dịch vụ này có chính sách riêng về nhật ký truy cập.
+- App gửi lộ trình sang đồng hồ qua HUAWEI Wear Engine và app Huawei Health của Huawei.
+- App không lưu lịch sử chuyến đi.
+
+**Liên hệ:** voquangnhaute@gmail.com
+
+## English
+
+**Watch app**
+- Uses the watch GPS for navigation. Location is processed on the watch only, is not sent to the Internet, and is not kept after navigation ends.
+- The map and routing on the watch work offline with OpenStreetMap data bundled in the app.
+- If you use the iPhone app, the watch receives routes from the iPhone through HUAWEI Wear Engine (Bluetooth, via the Huawei Health app). When you leave the route, the watch may send its current position to the iPhone to calculate a new route.
+
+**iPhone app**
+- Uses the iPhone location to show you on the map and as the starting point.
+- To show the map, search for places and calculate routes, the app sends requests to open map services: OpenFreeMap (map tiles), Photon (place search), OSRM at routing.openstreetmap.de (routing) and the Overpass API (nearby roads). These requests contain search text or start and destination coordinates, but no name, email or identifier of yours. These services have their own access-log policies.
+- The app sends routes to the watch through HUAWEI Wear Engine and Huawei's Huawei Health app.
+- The app does not store trip history.
+
+**Contact:** voquangnhaute@gmail.com
+
+Map data © OpenStreetMap contributors, available under the Open Database License (ODbL).

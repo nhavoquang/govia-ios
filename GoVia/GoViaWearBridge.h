@@ -5,11 +5,11 @@ NS_ASSUME_NONNULL_BEGIN
 /// Thin Objective-C wrapper around Huawei Wear Engine (iOS SDK 1.0.0.305).
 /// Written in Objective-C so it calls the SDK's selectors exactly as documented.
 /// When the SDK is not linked, every call fails with code -1 and `isSDKAvailable` is NO.
-@interface FitNavWearBridge : NSObject
+@interface GoViaWearBridge : NSObject
 
 + (BOOL)isSDKAvailable NS_SWIFT_NAME(isSDKAvailable());
 
-/// Opens the Huawei Health app for the user to authorize FitNav; the result comes back via the callback URL scheme.
+/// Opens the Huawei Health app for the user to authorize GoVia; the result comes back via the callback URL scheme.
 + (void)authWithClientId:(NSString *)clientId
             clientSecret:(NSString *)clientSecret
                   scheme:(NSString *)scheme

@@ -22,4 +22,4 @@ Example:
 {"t":"end","id":3}
 ```
 
-The watch app's side of this format is documented in the FitNav repository, docs/route-format.md. Never send malformed JSON: on lite wearables `JSON.parse` of a broken string can crash the app.
+The watch app's side of this format is documented in the GoVia repository, docs/route-format.md. Never send malformed JSON: on lite wearables `JSON.parse` of a broken string can crash the app.
