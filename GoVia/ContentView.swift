@@ -139,6 +139,21 @@ struct ContentView: View {
 
     private var bottomPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if location.authorization == .denied || location.authorization == .restricted {
+                HStack(spacing: 8) {
+                    Image(systemName: "location.slash").foregroundStyle(.orange)
+                    Text("GoVia cần quyền Vị trí để tìm đường từ chỗ bạn đứng.")
+                        .font(.footnote)
+                    Spacer(minLength: 4)
+                    Button("Mở Cài đặt") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) {
+                            UIApplication.shared.open(url)
+                        }
+                    }
+                    .font(.footnote)
+                    .buttonStyle(.bordered)
+                }
+            }
             if nav.destination == nil {
                 Text("Nhấn giữ trên bản đồ hoặc tìm địa chỉ để chọn điểm đến.")
                     .font(.subheadline)
@@ -250,18 +265,29 @@ struct WatchStatusRow: View {
 }
 
 /// Always-visible watch connection state under the search bar; tap for details.
+/// Orange: no watch found. Yellow: watch found but the GoVia watch app has not answered. Green: both talk.
 struct WatchChip: View {
     @ObservedObject var link: HuaweiWatchLink
     var onTap: () -> Void
+
+    private var color: Color {
+        guard link.watchName != nil else { return .orange }
+        return link.appReachable ? .green : .yellow
+    }
+
+    private var label: String {
+        guard let name = link.watchName else { return "Chưa kết nối đồng hồ" }
+        return link.appReachable ? "Đã kết nối: \(name)" : "\(name): chưa mở GoVia"
+    }
 
     var body: some View {
         Button(action: onTap) {
             HStack(spacing: 6) {
                 Circle()
-                    .fill(link.watchName == nil ? Color.orange : Color.green)
+                    .fill(color)
                     .frame(width: 8, height: 8)
                 Image(systemName: "applewatch")
-                Text(link.watchName.map { "Đã kết nối: \($0)" } ?? "Chưa kết nối đồng hồ")
+                Text(label)
                     .lineLimit(1)
                 if link.isBusy { ProgressView().controlSize(.mini) }
             }

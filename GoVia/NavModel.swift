@@ -156,7 +156,13 @@ final class NavModel: ObservableObject {
 
     func recalculate(from location: CLLocation?, thenSend: Bool = false) {
         guard let destination else { return }
-        let start = startPoint(location, destination: destination)
+        guard let start = startPoint(location, destination: destination) else {
+            route = nil
+            watchRoute = nil
+            routeVersion += 1
+            errorText = "Chưa có vị trí của bạn. Hãy bật quyền Vị trí cho GoVia trong Cài đặt rồi thử lại."
+            return
+        }
         let mode = self.mode
         routeTask?.cancel()
         isRouting = true
@@ -172,14 +178,22 @@ final class NavModel: ObservableObject {
                 routeVersion += 1
                 isRouting = false
 
-                // Surrounding roads for the watch map; the route still works without them.
+                // The route alone is enough to navigate: allow sending right away,
+                // then add the surrounding roads for the watch map when Overpass answers.
+                let name = destinationName
+                func pack(_ roads: [RoadLine]) -> WatchRoute? {
+                    var packed = WatchPacker.build(route: result, roads: roads)
+                    packed?.destinationName = name
+                    packed?.mode = mode.rawValue
+                    return packed
+                }
+                watchRoute = pack([])
                 let roads = (try? await roadsService.roads(along: result.coordinates)) ?? []
                 if Task.isCancelled { return }
-                var packed = WatchPacker.build(route: result, roads: roads)
-                packed?.destinationName = destinationName
-                packed?.mode = mode.rawValue
-                watchRoute = packed
-                if thenSend && packed != nil {
+                if !roads.isEmpty, let withRoads = pack(roads) {
+                    watchRoute = withRoads
+                }
+                if thenSend && watchRoute != nil {
                     sendToWatch()
                 }
             } catch {
@@ -214,16 +228,19 @@ final class NavModel: ObservableObject {
         }
     }
 
-    private func startPoint(_ location: CLLocation?, destination: CLLocationCoordinate2D) -> CLLocationCoordinate2D {
+    /// The route starts where you are. Only the iOS Simulator (no real GPS) falls back to Hồ Hoàn Kiếm.
+    private func startPoint(_ location: CLLocation?, destination: CLLocationCoordinate2D) -> CLLocationCoordinate2D? {
         if let location {
-            let target = CLLocation(latitude: destination.latitude, longitude: destination.longitude)
-            if location.distance(from: target) < 150_000 {
-                usedDefaultStart = false
-                return location.coordinate
-            }
+            usedDefaultStart = false
+            return location.coordinate
         }
+        #if targetEnvironment(simulator)
         usedDefaultStart = true
         return Self.defaultStart
+        #else
+        usedDefaultStart = false
+        return nil
+        #endif
     }
 
     static func kb(_ bytes: Int) -> String {

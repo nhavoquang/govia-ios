@@ -1,0 +1,117 @@
+name: App Store release
+
+# Builds a signed GoVia build and uploads it to App Store Connect (TestFlight, then App Review).
+# Run it by hand: GitHub > Actions > App Store release > Run workflow.
+#
+# Needs an Apple Developer Program account and these repository secrets:
+#   APPLE_TEAM_ID          10-character Team ID (developer.apple.com > Membership)
+#   ASC_KEY_ID             App Store Connect API key ID (App Store Connect > Users and Access > Integrations)
+#   ASC_ISSUER_ID          Issuer ID shown on the same page
+#   ASC_KEY_P8             full text of the downloaded AuthKey_XXXX.p8 file (role: App Manager or Admin)
+# plus the Wear Engine secrets used by ios-build.yml.
+# Xcode creates the certificates and provisioning profiles automatically with the API key.
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: "Build number (must increase for every upload)"
+        required: true
+        default: "1"
+
+jobs:
+  release:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      WE_SETTINGS: >-
+        WE_CLIENT_ID=${{ secrets.WE_CLIENT_ID }}
+        WE_CLIENT_SECRET=${{ secrets.WE_CLIENT_SECRET }}
+        WE_SCHEME_SECRET=${{ secrets.WE_SCHEME_SECRET }}
+        WE_WATCH_FINGERPRINT=${{ secrets.WE_WATCH_FINGERPRINT }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secrets
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+          KEY: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          missing=""
+          [ -z "$TEAM" ] && missing="$missing APPLE_TEAM_ID"
+          [ -z "$KEY_ID" ] && missing="$missing ASC_KEY_ID"
+          [ -z "$ISSUER" ] && missing="$missing ASC_ISSUER_ID"
+          [ -z "$KEY" ] && missing="$missing ASC_KEY_P8"
+          if [ -n "$missing" ]; then
+            echo "::error::Missing secrets:$missing"
+            exit 1
+          fi
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Download Huawei Wear Engine SDK
+        run: ./scripts/fetch-wearengine-sdk.sh
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Write API key
+        env:
+          KEY: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s' "$KEY" > "$RUNNER_TEMP/asc/AuthKey.p8"
+
+      - name: Archive
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project GoVia.xcodeproj \
+            -scheme GoVia \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/GoVia.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER" \
+            DEVELOPMENT_TEAM="$TEAM" \
+            CURRENT_PROJECT_VERSION="${{ github.event.inputs.build_number }}" \
+            $WE_SETTINGS | tee archive.log | grep -E "error:|ARCHIVE" || true
+          grep -q "ARCHIVE SUCCEEDED" archive.log
+
+      - name: Upload to App Store Connect
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          cat > "$RUNNER_TEMP/export.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>$TEAM</string>
+            <key>signingStyle</key><string>automatic</string>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/GoVia.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
+            -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
+            -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER"
+
+      - name: Remove API key
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/asc"

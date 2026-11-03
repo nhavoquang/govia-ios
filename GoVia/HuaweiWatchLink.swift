@@ -86,6 +86,8 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     @Published private(set) var watchName: String?
     @Published private(set) var isAuthorized = false
     @Published private(set) var isBusy = false
+    /// True once the GoVia watch app answered a ping or sent us a message.
+    @Published private(set) var appReachable = false
 
     /// Called with each text message received from the watch (for example a reroute request).
     var onMessage: ((String) -> Void)?
@@ -140,6 +142,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         watchName = name
 
         let ping = await pingApp()
+        appReachable = ping == 0 || ping == 202 || ping == 207
         statusText = "\(name): \(WatchStatus.describe(ping))"
         if !receiverRegistered {
             receiverRegistered = await registerReceiver() == 0
@@ -219,6 +222,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                                                     destPkg: WearEngineConfig.phonePackage,
                                                     destFp: WearEngineConfig.phoneFingerprint,
                                                     onMessage: { [weak self] text in
+                                                        self?.appReachable = true
                                                         self?.onMessage?(text)
                                                     },
                                                     completion: { code in

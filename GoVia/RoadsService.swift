@@ -25,7 +25,7 @@ struct RoadsService {
             .joined(separator: ",")
         let types = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link"
         let query = """
-        [out:json][timeout:25];
+        [out:json][timeout:12];
         way["highway"~"^(\(types))$"](around:\(radius),\(line));
         out geom;
         """
@@ -38,7 +38,7 @@ struct RoadsService {
         allowed.insert(charactersIn: "-._*")
         let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
         request.httpBody = Data(("data=" + encoded).utf8)
-        request.timeoutInterval = 30
+        request.timeoutInterval = 15
 
         let (data, _) = try await URLSession.shared.data(for: request)
         return try Self.parse(data)
