@@ -6,6 +6,7 @@ struct ContentView: View {
     @StateObject private var nav = NavModel()
     @State private var recenterToken = 0
     @State private var showWatchPreview = false
+    @State private var showWatchSheet = false
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -25,6 +26,11 @@ struct ContentView: View {
                 searchBar
                 if !nav.results.isEmpty {
                     resultsList
+                } else {
+                    HStack {
+                        WatchChip(link: nav.watchLink) { showWatchSheet = true }
+                        Spacer()
+                    }
                 }
             }
             .padding(.horizontal, 16)
@@ -44,6 +50,10 @@ struct ContentView: View {
         }
         .safeAreaInset(edge: .bottom) {
             bottomPanel
+        }
+        .sheet(isPresented: $showWatchSheet) {
+            WatchSheet(link: nav.watchLink)
+                .presentationDetents([.height(260)])
         }
         .sheet(isPresented: $showWatchPreview) {
             if let watchRoute = nav.watchRoute {
@@ -164,7 +174,6 @@ struct ContentView: View {
                 }
                 .controlSize(.large)
 
-                WatchStatusRow(link: nav.watchLink)
 
                 if let status = nav.sendStatus {
                     Text(status).font(.caption).foregroundStyle(.secondary)
@@ -175,9 +184,11 @@ struct ContentView: View {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
 
-            Text("Bản đồ © OpenStreetMap, OpenFreeMap · Tìm đường OSRM")
-                .font(.caption2)
+            Text("© OpenStreetMap · OpenFreeMap · OSRM")
+                .font(.system(size: 9))
                 .foregroundStyle(.tertiary)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(16)
         .background(.regularMaterial)
@@ -235,5 +246,67 @@ struct WatchStatusRow: View {
                 }
             }
         }
+    }
+}
+
+/// Always-visible watch connection state under the search bar; tap for details.
+struct WatchChip: View {
+    @ObservedObject var link: HuaweiWatchLink
+    var onTap: () -> Void
+
+    var body: some View {
+        Button(action: onTap) {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(link.watchName == nil ? Color.orange : Color.green)
+                    .frame(width: 8, height: 8)
+                Image(systemName: "applewatch")
+                Text(link.watchName.map { "Đã kết nối: \($0)" } ?? "Chưa kết nối đồng hồ")
+                    .lineLimit(1)
+                if link.isBusy { ProgressView().controlSize(.mini) }
+            }
+            .font(.footnote.weight(.medium))
+            .padding(.horizontal, 12)
+            .padding(.vertical, 7)
+            .background(.regularMaterial, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// Details of the watch connection, with the Connect button.
+struct WatchSheet: View {
+    @ObservedObject var link: HuaweiWatchLink
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Đồng hồ").font(.title3.bold())
+            HStack(spacing: 12) {
+                Image(systemName: link.watchName == nil ? "applewatch.slash" : "applewatch")
+                    .font(.largeTitle)
+                    .foregroundStyle(link.watchName == nil ? Color.secondary : Color.green)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(link.watchName ?? "Chưa có đồng hồ").font(.headline)
+                    Text(link.setupProblem ?? link.statusText)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Text("GoVia gửi lộ trình qua app Huawei Health. Đồng hồ cần được ghép với Huawei Health và đã cài GoVia.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+            if link.setupProblem == nil {
+                Button {
+                    Task { await link.connect() }
+                } label: {
+                    Label(link.watchName == nil ? "Kết nối" : "Kiểm tra lại", systemImage: "arrow.triangle.2.circlepath")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(link.isBusy)
+            }
+        }
+        .padding(20)
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 }

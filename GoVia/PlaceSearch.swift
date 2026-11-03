@@ -1,4 +1,5 @@
 import CoreLocation
+import MapKit
 import Foundation
 
 struct Place: Identifiable, Equatable {
@@ -61,7 +62,22 @@ struct PlaceSearch {
         }
     }
 
-    /// Tries each query with Photon and Nominatim until something is found near `near`.
+    /// Apple Maps place search (built into iOS, free, no key).
+    func searchApple(_ text: String, near: CLLocationCoordinate2D?) async -> [Place] {
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = text
+        if let near {
+            request.region = MKCoordinateRegion(center: near, latitudinalMeters: 40_000, longitudinalMeters: 40_000)
+        }
+        guard let response = try? await MKLocalSearch(request: request).start() else { return [] }
+        return response.mapItems.prefix(8).map { item in
+            Place(name: item.name ?? text,
+                  detail: item.placemark.title ?? "",
+                  coordinate: item.placemark.coordinate)
+        }
+    }
+
+    /// Tries each query with Apple, Photon and Nominatim until something is found near `near`.
     /// Hits more than `maxKm` from `near` are ignored (a shared café in Đà Nẵng is not one in Hà Nội).
     func searchCascade(_ queries: [String], near: CLLocationCoordinate2D?, maxKm: Double = 60) async -> [Place] {
         func nearby(_ places: [Place]) -> [Place] {
@@ -73,6 +89,9 @@ struct PlaceSearch {
             return places.filter { km($0) <= maxKm }.sorted { km($0) < km($1) }
         }
         for query in queries {
+            // Apple's place search knows many shops and cafés that OpenStreetMap does not.
+            let apple = nearby(await searchApple(query, near: near))
+            if !apple.isEmpty { return apple }
             let photon = nearby((try? await search(query, near: near)) ?? [])
             if !photon.isEmpty { return photon }
             let nominatim = nearby((try? await searchNominatim(query, near: near)) ?? [])

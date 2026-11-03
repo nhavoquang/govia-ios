@@ -22,6 +22,10 @@ struct MapView: UIViewRepresentable {
         map.showsUserLocation = true
         map.compassViewPosition = .topRight
         map.compassViewMargins = CGPoint(x: 12, y: 120)
+        // Credits are shown in small text in the bottom panel; keep only the small (i) button on the map.
+        map.logoView.isHidden = true
+        map.attributionButtonPosition = .bottomLeft
+        map.attributionButtonMargins = CGPoint(x: 4, y: 4)
         map.setCenter(userLocation ?? Self.hanoi, zoomLevel: 14, animated: false)
 
         let press = UILongPressGestureRecognizer(target: context.coordinator,
