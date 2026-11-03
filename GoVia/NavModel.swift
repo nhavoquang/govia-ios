@@ -75,14 +75,32 @@ final class NavModel: ObservableObject {
             case .place(let name, let coordinate):
                 searchText = name
                 setDestination(coordinate, name: name, from: location)
-            case .search(let query):
-                searchText = query
-                runSearch(near: location?.coordinate ?? Self.defaultStart, autoPick: true, from: location)
+            case .search(let queries, let near):
+                searchText = queries.first ?? ""
+                isSearching = true
+                let bias = near ?? location?.coordinate ?? Self.defaultStart
+                let found = await search.searchCascade(queries, near: bias)
+                isSearching = false
+                if let first = found.first, found.count == 1 || near != nil && Self.within(first, near, meters: 1500) {
+                    // One hit, or the nearest hit is where Google's map was centred: use it directly.
+                    choose(first, from: location)
+                } else if found.isEmpty {
+                    errorText = "Không tìm thấy \"\(queries.first ?? "")\". Thử gõ tên ngắn hơn hoặc nhấn giữ trên bản đồ để chọn."
+                } else {
+                    results = Array(found.prefix(5))
+                    errorText = "Chọn đúng địa điểm trong danh sách."
+                }
             case nil:
                 searchText = ""
                 errorText = "Không đọc được địa điểm từ link này."
             }
         }
+    }
+
+    private static func within(_ place: Place, _ point: CLLocationCoordinate2D?, meters: Double) -> Bool {
+        guard let point else { return false }
+        let a = CLLocation(latitude: place.coordinate.latitude, longitude: place.coordinate.longitude)
+        return a.distance(from: CLLocation(latitude: point.latitude, longitude: point.longitude)) <= meters
     }
 
     func runSearch(near: CLLocationCoordinate2D?, autoPick: Bool = false, from location: CLLocation? = nil) {
@@ -96,6 +114,9 @@ final class NavModel: ObservableObject {
         Task {
             do {
                 results = try await search.search(text, near: near ?? Self.defaultStart)
+                if results.isEmpty {
+                    results = (try? await search.searchNominatim(text, near: near ?? Self.defaultStart)) ?? []
+                }
                 if results.isEmpty { errorText = "Không tìm thấy địa điểm nào." }
                 if autoPick, results.count == 1, let only = results.first {
                     choose(only, from: location)

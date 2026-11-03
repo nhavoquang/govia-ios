@@ -12,7 +12,8 @@ import Foundation
 enum SharedLink {
     enum Result {
         case place(name: String, coordinate: CLLocationCoordinate2D)
-        case search(String)
+        /// No coordinates in the link: try these queries in order, preferring hits near `near`.
+        case search(queries: [String], near: CLLocationCoordinate2D?)
     }
 
     /// True when the text looks like a shared map link or plain coordinates.
@@ -32,31 +33,81 @@ enum SharedLink {
         }
 
         guard let url = firstURL(in: text) else {
-            return sharedName.isEmpty ? nil : .search(textLines.joined(separator: ", "))
+            return textLines.isEmpty ? nil : .search(queries: queries(name: sharedName, lines: textLines, extra: nil), near: nil)
         }
 
-        var candidates = [url]
-        candidates += await followRedirects(url)
-
-        var bestName = sharedName
+        let fetched = await follow(url)
+        let candidates = [url] + fetched.urls
+        var name = sharedName
         var viewport: CLLocationCoordinate2D?
+        var placeViewport: CLLocationCoordinate2D?
         var query: String?
+        var pinned: CLLocationCoordinate2D?
         for candidate in candidates.reversed() {
             let parsed = parse(candidate)
-            if bestName.isEmpty, let name = parsed.name { bestName = name }
-            if let place = parsed.place {
-                return .place(name: bestName.isEmpty ? "Điểm đã chia sẻ" : bestName, coordinate: place)
-            }
+            if name.isEmpty, let n = parsed.name { name = n }
+            if pinned == nil { pinned = parsed.place }
             if viewport == nil { viewport = parsed.viewport }
+            // A /maps/place/ link is centred on the place itself.
+            if placeViewport == nil, parsed.name != nil { placeViewport = parsed.viewport }
             if query == nil { query = parsed.query }
         }
 
-        // A place name or address without coordinates: search it in OpenStreetMap.
-        if !textLines.isEmpty { return .search(textLines.joined(separator: ", ")) }
-        if let query { return .search(query) }
-        if !bestName.isEmpty { return .search(bestName) }
-        if let viewport { return .place(name: "Điểm đã chia sẻ", coordinate: viewport) }
+        // Google sometimes answers with a page instead of a redirect: read coordinates from it.
+        if pinned == nil && placeViewport == nil, let body = fetched.body {
+            let page = parse(body: body)
+            pinned = page.place
+            if viewport == nil { viewport = page.viewport }
+            if name.isEmpty, let n = page.name { name = n }
+        }
+
+        let label = name.isEmpty ? "Điểm đã chia sẻ" : name
+        if let pinned { return .place(name: label, coordinate: pinned) }
+        if let placeViewport { return .place(name: label, coordinate: placeViewport) }
+
+        let list = queries(name: name, lines: textLines, extra: query)
+        if !list.isEmpty { return .search(queries: list, near: viewport) }
+        if let viewport { return .place(name: label, coordinate: viewport) }
         return nil
+    }
+
+    /// Short queries first: Photon and Nominatim handle "name" far better than "name, full address".
+    static func queries(name: String, lines: [String], extra: String?) -> [String] {
+        var out: [String] = []
+        func add(_ q: String?) {
+            guard let q = q?.trimmingCharacters(in: .whitespaces), !q.isEmpty, !out.contains(q) else { return }
+            out.append(q)
+        }
+        let address = lines.dropFirst().joined(separator: ", ")
+        let addressParts = address.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.allSatisfy(\.isNumber) && $0 != "Việt Nam" && $0 != "Vietnam" }
+        add(name)
+        if let firstPart = addressParts.first { add(name + ", " + firstPart) }
+        if !addressParts.isEmpty { add(addressParts.prefix(3).joined(separator: ", ")) }
+        if let extra { add(extra) }
+        if lines.count > 1 { add(lines.joined(separator: ", ")) }
+        return out
+    }
+
+    /// Reads coordinates from a Google Maps HTML page.
+    static func parse(body: String) -> Parsed {
+        var result = Parsed()
+        let text = body.replacingOccurrences(of: "%2C", with: ",").replacingOccurrences(of: "\\u0026", with: "&")
+        // The preview image (og:image staticmap) is centred on the place; it comes first in the page.
+        if let m = match(#"center=(-?\d+\.\d+),(-?\d+\.\d+)"#, in: text) {
+            result.place = coordinate(m[0], m[1])
+        }
+        if result.place == nil, let m = match(#"!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)"#, in: text) {
+            result.place = coordinate(m[0], m[1])
+        }
+        if let m = match(#"@(-?\d+\.\d+),(-?\d+\.\d+)"#, in: text) {
+            result.viewport = coordinate(m[0], m[1])
+        }
+        if let m = match(#"<meta content="([^"]+)" itemprop="name""#, in: text) ?? match(#"property="og:title" content="([^"]+)""#, in: text) {
+            let n = m[0].components(separatedBy: " · ").first ?? m[0]
+            if !n.isEmpty && n != "Google Maps" { result.name = n }
+        }
+        return result
     }
 
     // MARK: Parsing
@@ -138,22 +189,30 @@ enum SharedLink {
 
     // MARK: Redirects
 
-    /// Follows short links (maps.app.goo.gl) and returns every URL on the way.
-    private static func followRedirects(_ url: URL) async -> [URL] {
+    /// Follows short links (maps.app.goo.gl); returns every URL on the way and the final page.
+    private static func follow(_ url: URL) async -> (urls: [URL], body: String?) {
         let host = url.host?.lowercased() ?? ""
         guard host.contains("goo.gl") || host.contains("g.co") || host.contains("google.") || host.contains("maps.apple") else {
-            return []
+            return ([], nil)
         }
         let recorder = RedirectRecorder()
         let session = URLSession(configuration: .ephemeral, delegate: recorder, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 10
-        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)", forHTTPHeaderField: "User-Agent")
-        let final = try? await session.data(for: request).1.url
-        var urls = recorder.urls
-        if let final, !urls.contains(final) { urls.append(final) }
-        return urls
+        request.timeoutInterval = 12
+        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+                         forHTTPHeaderField: "User-Agent")
+        request.setValue("vi,en;q=0.8", forHTTPHeaderField: "Accept-Language")
+        var urls: [URL] = []
+        var body: String?
+        if let (data, response) = try? await session.data(for: request) {
+            urls = recorder.urls
+            if let final = response.url, !urls.contains(final) { urls.append(final) }
+            body = String(data: data.prefix(600_000), encoding: .utf8)
+        } else {
+            urls = recorder.urls
+        }
+        return (urls, body)
     }
 
     private final class RedirectRecorder: NSObject, URLSessionTaskDelegate {
