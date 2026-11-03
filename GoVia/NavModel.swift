@@ -78,7 +78,8 @@ final class NavModel: ObservableObject {
             case .search(let queries, let near):
                 searchText = queries.first ?? ""
                 isSearching = true
-                let bias = near ?? location?.coordinate ?? Self.defaultStart
+                // Bias to Google's map centre or to where you are; with neither, search everywhere.
+                let bias = near ?? location?.coordinate
                 let found = await search.searchCascade(queries, near: bias)
                 isSearching = false
                 if let first = found.first, found.count == 1 || near != nil && Self.within(first, near, meters: 1500) {

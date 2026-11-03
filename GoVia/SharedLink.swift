@@ -72,21 +72,50 @@ enum SharedLink {
     }
 
     /// Short queries first: Photon and Nominatim handle "name" far better than "name, full address".
+    /// Google Maps often shares "Name, 12 Street, Ward, City 550000" on ONE line, so split on commas.
     static func queries(name: String, lines: [String], extra: String?) -> [String] {
+        var parts: [String] = []
+        for line in lines + (extra.map { [$0] } ?? []) {
+            for raw in line.components(separatedBy: ",") {
+                let part = cleanPart(raw)
+                if !part.isEmpty && !parts.contains(part) { parts.append(part) }
+            }
+        }
+        if parts.isEmpty, !name.isEmpty { parts = [cleanPart(name)] }
+        guard let placeName = parts.first else { return [] }
+        let address = Array(parts.dropFirst())
+        let city = address.last
+
         var out: [String] = []
         func add(_ q: String?) {
-            guard let q = q?.trimmingCharacters(in: .whitespaces), !q.isEmpty, !out.contains(q) else { return }
+            guard let q, !q.isEmpty, !out.contains(q) else { return }
             out.append(q)
         }
-        let address = lines.dropFirst().joined(separator: ", ")
-        let addressParts = address.components(separatedBy: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty && !$0.allSatisfy(\.isNumber) && $0 != "Việt Nam" && $0 != "Vietnam" }
-        add(name)
-        if let firstPart = addressParts.first { add(name + ", " + firstPart) }
-        if !addressParts.isEmpty { add(addressParts.prefix(3).joined(separator: ", ")) }
-        if let extra { add(extra) }
-        if lines.count > 1 { add(lines.joined(separator: ", ")) }
+        add(placeName)
+        if let city { add(placeName + ", " + city) }
+        if !address.isEmpty { add(address.joined(separator: ", ")) }
+        // Street without house number, e.g. "Trần Văn Trứ, Đà Nẵng".
+        if let street = address.first.map(stripHouseNumber), let city, street != city {
+            add(street + ", " + city)
+        }
         return out
+    }
+
+    /// Drops postcodes ("Đà Nẵng 550000" → "Đà Nẵng") and the country name.
+    private static func cleanPart(_ raw: String) -> String {
+        var words = raw.trimmingCharacters(in: .whitespaces).components(separatedBy: " ").filter { !$0.isEmpty }
+        while let last = words.last, last.count >= 5, last.allSatisfy(\.isNumber) { words.removeLast() }
+        let part = words.joined(separator: " ")
+        let lower = part.lowercased()
+        if lower == "việt nam" || lower == "vietnam" || lower == "viet nam" { return "" }
+        return part
+    }
+
+    /// "62-63 Trần Văn Trứ" → "Trần Văn Trứ".
+    private static func stripHouseNumber(_ part: String) -> String {
+        var words = part.components(separatedBy: " ")
+        while let first = words.first, first.first?.isNumber == true { words.removeFirst() }
+        return words.joined(separator: " ")
     }
 
     /// Reads coordinates from a Google Maps HTML page.

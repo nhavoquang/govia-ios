@@ -61,21 +61,22 @@ struct PlaceSearch {
         }
     }
 
-    /// Tries each query (Photon, then Nominatim) until something is found; nearest to `near` first.
-    func searchCascade(_ queries: [String], near: CLLocationCoordinate2D?) async -> [Place] {
+    /// Tries each query with Photon and Nominatim until something is found near `near`.
+    /// Hits more than `maxKm` from `near` are ignored (a shared café in Đà Nẵng is not one in Hà Nội).
+    func searchCascade(_ queries: [String], near: CLLocationCoordinate2D?, maxKm: Double = 60) async -> [Place] {
+        func nearby(_ places: [Place]) -> [Place] {
+            guard let near else { return places }
+            let here = CLLocation(latitude: near.latitude, longitude: near.longitude)
+            func km(_ p: Place) -> Double {
+                CLLocation(latitude: p.coordinate.latitude, longitude: p.coordinate.longitude).distance(from: here) / 1000
+            }
+            return places.filter { km($0) <= maxKm }.sorted { km($0) < km($1) }
+        }
         for query in queries {
-            var found = (try? await search(query, near: near)) ?? []
-            if found.isEmpty {
-                found = (try? await searchNominatim(query, near: near)) ?? []
-            }
-            if !found.isEmpty {
-                guard let near else { return found }
-                let here = CLLocation(latitude: near.latitude, longitude: near.longitude)
-                return found.sorted {
-                    CLLocation(latitude: $0.coordinate.latitude, longitude: $0.coordinate.longitude).distance(from: here)
-                        < CLLocation(latitude: $1.coordinate.latitude, longitude: $1.coordinate.longitude).distance(from: here)
-                }
-            }
+            let photon = nearby((try? await search(query, near: near)) ?? [])
+            if !photon.isEmpty { return photon }
+            let nominatim = nearby((try? await searchNominatim(query, near: near)) ?? [])
+            if !nominatim.isEmpty { return nominatim }
         }
         return []
     }
