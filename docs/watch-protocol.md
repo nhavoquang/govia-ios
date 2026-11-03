@@ -33,3 +33,23 @@ The GoVia share extension (Google Maps or Apple Maps > Share > GoVia) opens the 
 `govia://open?text=<shared text>`. `SharedLink` follows short links such as maps.app.goo.gl and reads
 the coordinates (`!3dLAT!4dLON`, `@LAT,LON` or `q=LAT,LON`). If there are none, it searches the
 shared name and address with Photon. A Google Maps link pasted into the search box works the same way.
+
+## Format v2 (current)
+
+The phone sends `start` (`"v":2`), `turns`, `route`, `end`, and then `roads`. `start.n` counts the
+turns and route messages only. The watch shows the preview as soon as `end` arrives, and draws the
+roads as they come in. The watch still accepts v1.
+
+- `{"t":"route","k":0,"z":"<encoded>"}`: for each point, `enc(dx) enc(dy)`. The previous point
+  starts at (0,0) in each message, so the first point of each message is absolute.
+- `{"t":"roads","id":N,"k":0,"z":"<encoded>"}`: for each road, `enc(class) enc(count)` and then
+  `count` × `enc(dx) enc(dy)`. A single running position starts at (0,0) in each message and carries
+  over from one road to the next.
+- `enc(v)`:
+  1. zigzag: `z = v >= 0 ? 2v : -2v-1`.
+  2. 5-bit varint: while `z >= 32`, emit `z%32+32` and set `z = z/32`; then emit `z`.
+  3. Each emitted value maps to a character of
+     `0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_`.
+  4. Examples: 1000 → `m-1`, -43 → `r2`, and the route [[-2,0],[-3,-43],[-72,-40]] → `301r2f46`.
+- Roads are taken within 80 m of the route and simplified with Douglas-Peucker at 8 m. Each road is
+  split into pieces of 30 points or fewer.

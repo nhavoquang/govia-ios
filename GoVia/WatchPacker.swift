@@ -30,7 +30,7 @@ struct WatchRoute {
 /// Wear Engine on iOS only sends short messages (about 1 KB), so every message stays under `maxMessageBytes`.
 enum WatchPacker {
     static let maxMessageBytes = 900
-    static let formatVersion = 1
+    static let formatVersion = 2
     /// Budget for road coordinates sent to the watch (the lite JS heap is small).
     static let maxRoadPoints = 2500
 
@@ -83,7 +83,7 @@ enum WatchPacker {
         let ordered = roads.filter { $0.major } + roads.filter { !$0.major }
         for road in ordered {
             let pts = road.points.map { project($0, origin: origin) }
-            let idx = simplifyIndices(pts, tolerance: 5)
+            let idx = simplifyIndices(pts, tolerance: 8)
             guard idx.count >= 2, idx.count <= budget else { continue }
             budget -= idx.count
             watchRoads.append(WatchRoute.Road(major: road.major,
@@ -139,41 +139,113 @@ enum WatchPacker {
 
     // MARK: Messages
 
-    /// Message order: "start", then "turns", "route" and "roads" chunks, then "end".
-    /// Each message is a compact JSON object; `k` numbers the chunks of one kind from 0.
+    /// Format v2 (docs/watch-protocol.md). Order: start, turns, route, end, then roads.
+    /// The watch can show the preview and start as soon as "end" arrives; roads only add map detail.
+    /// `start.n` counts turns + route messages (roads are not counted).
     static func messages(for route: WatchRoute, routeId: Int) -> [String] {
-        var body: [String] = []
-
-        body += chunk(kind: "turns", key: "d", items: route.turns.map { turn in
+        let turnMessages = chunk(kind: "turns", key: "d", items: route.turns.map { turn in
             "[\(json(turn.direction)),\(turn.distance),\(turn.at),\(json(turn.street))]"
         })
-        body += chunk(kind: "route", key: "p", items: route.route.map { "\($0[0]),\($0[1])" })
-        body += chunk(kind: "roads", key: "r", items: route.roads.flatMap { road -> [String] in
-            // A long road is split into pieces that fit a message; pieces overlap by one point.
-            let cls = road.major ? 1 : 0
-            var pieces: [String] = []
-            var start = 0
-            let perPiece = 60
-            while start < road.points.count - 1 {
-                let end = min(road.points.count, start + perPiece)
-                let coords = road.points[start..<end].map { "\($0[0]),\($0[1])" }.joined(separator: ",")
-                pieces.append("[\(cls),\(coords)]")
-                start = end - 1
-            }
-            return pieces
-        })
+        let routeMessages = encodeRoute(route.route)
+        let roadMessages = encodeRoads(route.roads, routeId: routeId)
 
         let lat = String(format: "%.6f", route.origin.latitude)
         let lon = String(format: "%.6f", route.origin.longitude)
         var header = "{\"t\":\"start\",\"v\":\(formatVersion),\"id\":\(routeId)"
         header += ",\"o\":[\(lat),\(lon)]"
-        header += ",\"m\":\(route.totalMeters),\"s\":\(route.durationSeconds),\"n\":\(body.count)"
+        header += ",\"m\":\(route.totalMeters),\"s\":\(route.durationSeconds)"
+        header += ",\"n\":\(turnMessages.count + routeMessages.count)"
         if !route.destinationName.isEmpty {
             header += ",\"dst\":" + json(String(route.destinationName.prefix(40)))
         }
         header += ",\"md\":\"\(route.mode)\""
         header += "}"
-        return [header] + body + ["{\"t\":\"end\",\"id\":\(routeId)}"]
+        return [header] + turnMessages + routeMessages + ["{\"t\":\"end\",\"id\":\(routeId)}"] + roadMessages
+    }
+
+    // MARK: Compact integers (zigzag + 5-bit varint, 64-char alphabet)
+
+    private static let alphabet = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_")
+    /// Room left for "z" content after the JSON wrapper of a message.
+    private static let encodedBudget = maxMessageBytes - 64
+
+    static func encodeInt(_ value: Int) -> String {
+        var z = value >= 0 ? 2 * value : -2 * value - 1
+        var out = ""
+        while z >= 32 {
+            out.append(alphabet[(z % 32) + 32])
+            z /= 32
+        }
+        out.append(alphabet[z])
+        return out
+    }
+
+    /// Route points as deltas; the running position restarts at (0,0) in every message.
+    static func encodeRoute(_ points: [[Int]]) -> [String] {
+        var messages: [String] = []
+        var z = ""
+        var prev = (0, 0)
+        func emit() {
+            guard !z.isEmpty else { return }
+            messages.append("{\"t\":\"route\",\"k\":\(messages.count),\"z\":\"\(z)\"}")
+            z = ""
+            prev = (0, 0)
+        }
+        for p in points {
+            var piece = encodeInt(p[0] - prev.0) + encodeInt(p[1] - prev.1)
+            if z.count + piece.count > encodedBudget {
+                emit()
+                piece = encodeInt(p[0]) + encodeInt(p[1])
+            }
+            z += piece
+            prev = (p[0], p[1])
+        }
+        emit()
+        return messages
+    }
+
+    /// Roads as class, count, then deltas. One running position per message, carried across roads.
+    /// Long roads are split into pieces of at most 30 points that overlap by one point.
+    static func encodeRoads(_ roads: [WatchRoute.Road], routeId: Int) -> [String] {
+        var pieces: [(Int, ArraySlice<[Int]>)] = []
+        for road in roads where road.points.count >= 2 {
+            var start = 0
+            while start < road.points.count - 1 {
+                let end = min(road.points.count, start + 30)
+                pieces.append((road.major ? 1 : 0, road.points[start..<end]))
+                start = end - 1
+            }
+        }
+
+        var messages: [String] = []
+        var z = ""
+        var prev = (0, 0)
+        func encode(_ piece: (Int, ArraySlice<[Int]>), from start: (Int, Int)) -> (String, (Int, Int)) {
+            var out = encodeInt(piece.0) + encodeInt(piece.1.count)
+            var p = start
+            for point in piece.1 {
+                out += encodeInt(point[0] - p.0) + encodeInt(point[1] - p.1)
+                p = (point[0], point[1])
+            }
+            return (out, p)
+        }
+        func emit() {
+            guard !z.isEmpty else { return }
+            messages.append("{\"t\":\"roads\",\"id\":\(routeId),\"k\":\(messages.count),\"z\":\"\(z)\"}")
+            z = ""
+            prev = (0, 0)
+        }
+        for piece in pieces {
+            var (text, last) = encode(piece, from: prev)
+            if z.count + text.count > encodedBudget {
+                emit()
+                (text, last) = encode(piece, from: (0, 0))
+            }
+            z += text
+            prev = last
+        }
+        emit()
+        return messages
     }
 
     /// Greedily packs items into `{"t":kind,"k":i,key:[items]}` messages under the size limit.

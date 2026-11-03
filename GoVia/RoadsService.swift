@@ -18,7 +18,7 @@ struct RoadsService {
     ]
 
     /// Roads within `radius` metres of the (already simplified) route line.
-    func roads(along route: [CLLocationCoordinate2D], radius: Int = 150) async throws -> [RoadLine] {
+    func roads(along route: [CLLocationCoordinate2D], radius: Int = 80) async throws -> [RoadLine] {
         guard !route.isEmpty else { return [] }
         let line = Self.thin(route, maxPoints: 120)
             .map { String(format: "%.5f,%.5f", $0.latitude, $0.longitude) }
