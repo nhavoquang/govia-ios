@@ -305,8 +305,15 @@ enum WatchPacker {
             return "[\(json(label.name)),\(label.cls),\"\(z)\"]"
         }, routeId: routeId)
         let waterMessages = encodeWater(route.water, routeId: routeId)
-        return [header] + turnMessages + routeMessages + ["{\"t\":\"end\",\"id\":\(routeId)}"]
-            + roadMessages + nameMessages + waterMessages
+        let end: String = "{\"t\":\"end\",\"id\":\(routeId)}"
+        var all: [String] = [header]
+        all.append(contentsOf: turnMessages)
+        all.append(contentsOf: routeMessages)
+        all.append(end)
+        all.append(contentsOf: roadMessages)
+        all.append(contentsOf: nameMessages)
+        all.append(contentsOf: waterMessages)
+        return all
     }
 
     // MARK: Compact integers (zigzag + 5-bit varint, 64-char alphabet)
