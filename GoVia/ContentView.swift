@@ -23,6 +23,13 @@ struct ContentView: View {
                     })
                 .ignoresSafeArea()
 
+            // Tapping anywhere outside the search box and its lists hides the keyboard.
+            if searchFocused {
+                Color.black.opacity(0.001)
+                    .ignoresSafeArea()
+                    .onTapGesture { searchFocused = false }
+            }
+
             VStack(spacing: 8) {
                 searchBar
                 if !nav.results.isEmpty {
@@ -45,6 +52,8 @@ struct ContentView: View {
             .padding(.top, 8)
         }
         .overlay(alignment: .bottomTrailing) {
+            // Hidden while typing: the keyboard would push it up over the search box.
+            if !searchFocused {
             Button {
                 recenterToken += 1
             } label: {
@@ -55,9 +64,12 @@ struct ContentView: View {
             }
             .padding(.trailing, 16)
             .padding(.bottom, nav.destination == nil ? 110 : 250)
+            }
         }
         .safeAreaInset(edge: .bottom) {
             bottomPanel
+                .contentShape(Rectangle())
+                .onTapGesture { searchFocused = false }
         }
         .sheet(isPresented: $showWatchSheet) {
             WatchSheet(link: nav.watchLink)
@@ -121,6 +133,13 @@ struct ContentView: View {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                 }
             }
+            if searchFocused {
+                Button("Huỷ") {
+                    searchFocused = false
+                    completer.clear()
+                }
+                .font(.subheadline.weight(.semibold))
+            }
         }
         .padding(12)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
@@ -167,6 +186,7 @@ struct ContentView: View {
             }
         }
         .frame(maxHeight: 340)
+        .scrollDismissesKeyboard(.immediately)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
 
@@ -193,6 +213,7 @@ struct ContentView: View {
             }
         }
         .frame(maxHeight: 280)
+        .scrollDismissesKeyboard(.immediately)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
 
@@ -453,8 +474,10 @@ struct RecentList: View {
                     }
                 }
             }
+            // As tall as the items (about 62 pt each), at most 300 pt: no empty box under 2 items.
+            .frame(height: min(CGFloat(recents.items.count) * 62, 300))
+            .scrollDismissesKeyboard(.immediately)
         }
-        .frame(maxHeight: 340)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
 }
