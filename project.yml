@@ -63,7 +63,9 @@ targets:
         WE_CLIENT_SECRET: ""
         WE_SCHEME_SECRET: ""
         WE_WATCH_FINGERPRINT: ""
-    scheme: {}
+    scheme:
+      testTargets:
+        - GoViaTests
 
   GoViaShare:
     type: app-extension
@@ -91,3 +93,17 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
+
+  GoViaTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - GoViaTests
+    dependencies:
+      - target: GoVia
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.nhavo.govia.ios.tests
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: YES

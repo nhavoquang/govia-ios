@@ -53,3 +53,9 @@ roads as they come in. The watch still accepts v1.
   4. Examples: 1000 → `m-1`, -43 → `r2`, and the route [[-2,0],[-3,-43],[-72,-40]] → `301r2f46`.
 - Roads are taken within 80 m of the route and simplified with Douglas-Peucker at 8 m. Each road is
   split into pieces of 30 points or fewer.
+
+## Map detail (sent after `end`, all optional)
+
+- In `roads.z`, the road class is 0..3: 0 = service or minor, 1 = residential, unclassified or living_street, 2 = secondary or tertiary, 3 = primary, trunk or motorway. Each class includes its `_link` roads.
+- `{"t":"names","id":N,"k":0,"d":[["Trần Phú",cls,"<z>"],...]}` holds street names drawn along their road. `z` is a stretch of that road about 220 m long, 2 to 8 points, written as `enc(dx) enc(dy)` from (0,0), so the first point is absolute. Stretches are spaced about every 260 m, and two with the same name are at least 200 m apart. Smaller (`kiệt`/`hẻm`) roads with names are included. There are at most 30 per route, bigger roads first.
+- `{"t":"water","id":N,"k":0,"z":"..."}` gives river and lake rings. Each ring is `enc(count)` followed by count × `enc(dx) enc(dy)`. The running position carries over between rings within a message, as for roads. Rings are closed implicitly, clipped to the route's box plus 400 m, simplified from 10 m, at most 140 points each, and at most 600 points in total.

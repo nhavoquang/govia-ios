@@ -27,6 +27,7 @@ final class NavModel: ObservableObject {
     private let search = PlaceSearch()
     private let roadsService = RoadsService()
     let watchLink = HuaweiWatchLink()
+    let recents = RecentPlaces()
     private let preview = PreviewWatchLink()
     private var routeTask: Task<Void, Never>?
     private var routeCounter = 0
@@ -47,7 +48,10 @@ final class NavModel: ObservableObject {
         else { return }
         switch kind {
         case "ack":
-            sendStatus = "Đồng hồ đã nhận đủ lộ trình."
+            let id = (object["id"] as? Int) ?? awaitingAck
+            if let id, let waiting = awaitingAck, id != waiting { return }  // ack for an older route
+            lastAckedId = id
+            if !isSending { sendStatus = "Đồng hồ đã nhận đủ lộ trình." }
         case "started":
             sendStatus = "Đồng hồ đang chỉ đường."
         case "arrived":
@@ -74,6 +78,7 @@ final class NavModel: ObservableObject {
             switch resolved {
             case .place(let name, let coordinate):
                 searchText = name
+                recents.add(Place(name: name, detail: "", coordinate: coordinate))
                 setDestination(coordinate, name: name, from: location)
             case .search(let queries, let near):
                 searchText = queries.first ?? ""
@@ -131,6 +136,7 @@ final class NavModel: ObservableObject {
 
     func choose(_ place: Place, from location: CLLocation?) {
         results = []
+        recents.add(place)
         searchText = place.name
         setDestination(place.coordinate, name: place.name, from: location)
     }
@@ -181,17 +187,17 @@ final class NavModel: ObservableObject {
                 // The route alone is enough to navigate: allow sending right away,
                 // then add the surrounding roads for the watch map when Overpass answers.
                 let name = destinationName
-                func pack(_ roads: [RoadLine]) -> WatchRoute? {
-                    var packed = WatchPacker.build(route: result, roads: roads)
+                func pack(_ features: MapFeatures) -> WatchRoute? {
+                    var packed = WatchPacker.build(route: result, features: features)
                     packed?.destinationName = name
                     packed?.mode = mode.rawValue
                     return packed
                 }
-                watchRoute = pack([])
-                let roads = (try? await roadsService.roads(along: result.coordinates)) ?? []
+                watchRoute = pack(MapFeatures())
+                let features = (try? await roadsService.features(along: result.coordinates)) ?? MapFeatures()
                 if Task.isCancelled { return }
-                if !roads.isEmpty, let withRoads = pack(roads) {
-                    watchRoute = withRoads
+                if !features.roads.isEmpty || !features.water.isEmpty, let full = pack(features) {
+                    watchRoute = full
                 }
                 if thenSend && watchRoute != nil {
                     sendToWatch()
@@ -207,24 +213,47 @@ final class NavModel: ObservableObject {
     func sendToWatch() {
         guard let watchRoute else { return }
         routeCounter += 1
-        let messages = WatchPacker.messages(for: watchRoute, routeId: routeCounter)
+        let routeId = routeCounter
+        let messages = WatchPacker.messages(for: watchRoute, routeId: routeId)
         let bytes = messages.reduce(0) { $0 + $1.utf8.count }
         isSending = true
         let useWatch = watchLink.canUse
+        // The watch acks right after "end", often while map detail is still being sent.
+        awaitingAck = routeId
         Task {
             do {
                 if useWatch {
-                    try await watchLink.send(messages)
-                    sendStatus = "Đã gửi sang đồng hồ (\(messages.count) gói, \(Self.kb(bytes)))."
+                    let report = try await watchLink.send(messages)
+                    let missing = report.extrasFailed == 0 ? "" : " (thiếu \(report.extrasFailed) gói chi tiết bản đồ)"
+                    if lastAckedId == routeId {
+                        sendStatus = "Đồng hồ đã nhận đủ lộ trình" + missing + "."
+                    } else {
+                        // Only the watch's "ack" proves it took the route; until then say "waiting".
+                        sendStatus = "Đã gửi \(messages.count) gói (\(Self.kb(bytes)))" + missing + ", đang chờ đồng hồ xác nhận..."
+                        waitForAck(routeId)
+                    }
                 } else {
                     try await preview.send(messages)
                     let reason = watchLink.setupProblem ?? ""
                     sendStatus = "Đã đóng gói \(messages.count) gói tin (\(Self.kb(bytes))), chưa gửi thật. \(reason)"
                 }
             } catch {
+                awaitingAck = nil
                 sendStatus = "Gửi thất bại: \(error.localizedDescription)"
             }
             isSending = false
+        }
+    }
+
+    /// Route id we sent last, and the last one the watch acknowledged.
+    private var awaitingAck: Int?
+    private var lastAckedId: Int?
+
+    private func waitForAck(_ routeId: Int) {
+        Task {
+            try? await Task.sleep(nanoseconds: 25_000_000_000)
+            guard awaitingAck == routeId, lastAckedId != routeId else { return }
+            sendStatus = "Đã gửi nhưng đồng hồ chưa xác nhận. Xem GoVia trên đồng hồ đã hiện đường chưa; nếu chưa, mở màn hình chính GoVia rồi gửi lại."
         }
     }
 

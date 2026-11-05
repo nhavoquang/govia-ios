@@ -55,8 +55,17 @@ enum WatchLinkError: LocalizedError {
 }
 
 enum WatchStatus {
+    /// Our own code: a Huawei callback did not answer in time.
+    static let timeout = 9999
+
+    /// Huawei Health no longer accepts our authorization; ask again next time.
+    static func isPermissionError(_ code: Int) -> Bool {
+        [7, 8, 9, 217, 219].contains(code)
+    }
+
     static func describe(_ code: Int) -> String {
         switch code {
+        case timeout: return "đồng hồ không phản hồi (hết thời gian chờ)"
         case -1: return "app chưa có Wear Engine SDK"
         case 0, 207: return "thành công"
         case 3: return "Huawei Health chưa đăng nhập"
@@ -65,11 +74,13 @@ enum WatchStatus {
         case 13: return "phần mềm đồng hồ quá cũ"
         case 14: return "Huawei Health quá cũ"
         case 16: return "đồng hồ đang mất kết nối"
+        case 17: return "cần tìm lại đồng hồ"
         case 21: return "Bluetooth đang tắt"
         case 22: return "chưa cho phép Bluetooth"
         case 200: return "chưa cài GoVia trên đồng hồ"
         case 201: return "GoVia trên đồng hồ chưa mở"
         case 202: return "GoVia trên đồng hồ đang chạy"
+        case 206: return "GoVia trên đồng hồ chưa ở màn hình chính"
         case 212: return "chưa cài Huawei Health"
         case 216: return "thông tin Wear Engine không khớp"
         case 218: return "lỗi mạng"
@@ -79,12 +90,46 @@ enum WatchStatus {
     }
 }
 
+/// What actually reached the watch.
+struct WatchSendReport {
+    /// Messages sent; the route itself is the part up to and including "end".
+    var sent: Int
+    var total: Int
+    /// The route (start, turns, route, end) arrived; the watch can navigate.
+    var routeDelivered: Bool
+    /// Map-detail messages (roads, names, water) that failed after the route arrived.
+    var extrasFailed: Int
+}
+
+/// Calls a bridge function once and gives up after `timeout` seconds,
+/// so a Huawei callback that never fires cannot freeze the app.
+@MainActor
+private func bridgeCall<T>(timeout: Double, fallback: T, _ start: (@escaping (T) -> Void) -> Void) async -> T {
+    await withCheckedContinuation { continuation in
+        var finished = false
+        let finish: (T) -> Void = { value in
+            guard !finished else { return }
+            finished = true
+            continuation.resume(returning: value)
+        }
+        // Everything runs on the main queue (the bridge calls back on main), so `finished` needs no lock.
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { finish(fallback) }
+        start { value in
+            if Thread.isMainThread {
+                finish(value)
+            } else {
+                DispatchQueue.main.async { finish(value) }
+            }
+        }
+    }
+}
+
 /// Sends route messages to the GoVia watch app through Huawei Health (Wear Engine P2P).
 @MainActor
 final class HuaweiWatchLink: ObservableObject, WatchLink {
     @Published private(set) var statusText = "Chưa kết nối đồng hồ"
     @Published private(set) var watchName: String?
-    @Published private(set) var isAuthorized = false
+    @Published private(set) var isAuthorized: Bool
     @Published private(set) var isBusy = false
     /// True once the GoVia watch app answered a ping or sent us a message.
     @Published private(set) var appReachable = false
@@ -94,8 +139,14 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
 
     let config = WearEngineConfig.fromBundle()
     private var receiverRegistered = false
+    private var receiverPending = false
+    private static let authKey = "wearEngine.authorized.v1"
 
     nonisolated var isRealDevice: Bool { true }
+
+    init() {
+        isAuthorized = UserDefaults.standard.bool(forKey: Self.authKey)
+    }
 
     var canUse: Bool { GoViaWearBridge.isSDKAvailable() && config.missing.isEmpty }
 
@@ -114,11 +165,18 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         _ = GoViaWearBridge.handleOpenURL(url)
     }
 
-    /// Authorizes with Huawei Health (first time), finds the watch and checks the watch app.
-    func connect() async {
+    private func setAuthorized(_ value: Bool) {
+        isAuthorized = value
+        UserDefaults.standard.set(value, forKey: Self.authKey)
+    }
+
+    /// Authorizes with Huawei Health (first time only), finds the watch and checks the watch app.
+    /// Returns true when the GoVia watch app is running and ready to receive.
+    @discardableResult
+    func connect() async -> Bool {
         if let problem = setupProblem {
             statusText = problem
-            return
+            return false
         }
         isBusy = true
         defer { isBusy = false }
@@ -126,108 +184,182 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         if !isAuthorized {
             statusText = "Đang mở Huawei Health để cấp quyền..."
             let (ok, code) = await auth()
-            isAuthorized = ok
+            setAuthorized(ok)
             if !ok {
                 statusText = "Chưa cấp quyền: \(WatchStatus.describe(code))"
-                return
+                return false
             }
         }
 
         statusText = "Đang tìm đồng hồ..."
         let (name, findCode) = await findWatch()
+        if WatchStatus.isPermissionError(findCode) { setAuthorized(false) }
         guard let name else {
-            statusText = "Không thấy đồng hồ: \(WatchStatus.describe(findCode))"
-            return
+            statusText = findCode == 0
+                ? "Không thấy đồng hồ nào trong Huawei Health"
+                : "Không thấy đồng hồ: \(WatchStatus.describe(findCode))"
+            watchName = nil
+            appReachable = false
+            return false
         }
         watchName = name
+        registerReceiverIfNeeded()
+        return await waitForWatchApp(name: name, seconds: 0)
+    }
 
-        let ping = await pingApp()
-        appReachable = ping == 0 || ping == 202 || ping == 207
-        statusText = "\(name): \(WatchStatus.describe(ping))"
-        if !receiverRegistered {
-            receiverRegistered = await registerReceiver() == 0
+    /// Pings the watch app; with `seconds` > 0 keeps asking while it is installed but not open.
+    private func waitForWatchApp(name: String, seconds: Double) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        var code = await pingApp()
+        if code == 16 || code == 17 || code == 4 {
+            // The watch reconnected or changed: look it up again once.
+            let (again, _) = await findWatch()
+            if let again { watchName = again }
+            code = await pingApp()
+        }
+        while code == 201 && Date() < deadline {
+            statusText = "Hãy mở GoVia trên đồng hồ (màn hình chính)..."
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            code = await pingApp()
+        }
+        if WatchStatus.isPermissionError(code) { setAuthorized(false) }
+        appReachable = code == 0 || code == 202 || code == 207
+        statusText = "\(watchName ?? name): \(WatchStatus.describe(code))"
+        if appReachable { registerReceiverIfNeeded() }
+        return appReachable
+    }
+
+    /// Listens for ack / reroute / arrived from the watch. Never blocks sending.
+    private func registerReceiverIfNeeded() {
+        guard !receiverRegistered, !receiverPending else { return }
+        receiverPending = true
+        Task {
+            let code = await registerReceiver()
+            receiverPending = false
+            receiverRegistered = code == 0
         }
     }
 
-    func send(_ messages: [String]) async throws {
-        if watchName == nil {
-            await connect()
+    /// Sends the route first (start … end), then map detail. Each message is retried once.
+    /// Throws only when the route itself did not arrive.
+    @discardableResult
+    func send(_ messages: [String]) async throws -> WatchSendReport {
+        if watchName == nil || !isAuthorized {
+            _ = await connect()
         }
-        guard watchName != nil else {
+        guard let name = watchName else {
             throw WatchLinkError.notReady(statusText)
         }
+        isBusy = true
+        defer { isBusy = false }
+        guard await waitForWatchApp(name: name, seconds: 12) else {
+            throw WatchLinkError.notReady(statusText + Self.openHint)
+        }
+
+        let coreCount = Self.routeMessageCount(messages)
+        var report = WatchSendReport(sent: 0, total: messages.count, routeDelivered: false, extrasFailed: 0)
         for (index, message) in messages.enumerated() {
             statusText = "Đang gửi \(index + 1)/\(messages.count)..."
-            let code = await sendOne(message)
-            if code != 0 && code != 207 {
+            let code = await sendWithRetry(message)
+            if code == 0 || code == 207 {
+                report.sent += 1
+            } else if index < coreCount {
+                if WatchStatus.isPermissionError(code) { setAuthorized(false) }
+                if code == 201 || code == 206 { appReachable = false }
                 statusText = "Gửi lỗi ở gói \(index + 1): \(WatchStatus.describe(code))"
                 throw WatchLinkError.sendFailed(code)
+            } else {
+                report.extrasFailed += 1
+                // The watch went away: no point trying the rest of the map detail.
+                if code == 16 || code == 201 || code == 206 {
+                    report.extrasFailed += messages.count - index - 1
+                    break
+                }
             }
+            if index == coreCount - 1 { report.routeDelivered = true }
         }
-        statusText = "Đã gửi lộ trình sang \(watchName ?? "đồng hồ")"
+        if coreCount == 0 || coreCount > messages.count { report.routeDelivered = report.sent == messages.count }
+        statusText = report.extrasFailed == 0
+            ? "Đã gửi lộ trình sang \(watchName ?? "đồng hồ")"
+            : "Đã gửi lộ trình, thiếu \(report.extrasFailed) gói chi tiết bản đồ"
+        return report
     }
 
-    // MARK: Bridge calls as async functions
+    static let openHint = ". Giữ GoVia mở ở màn hình chính trên đồng hồ rồi gửi lại."
+
+    /// Number of messages up to and including {"t":"end"}.
+    nonisolated static func routeMessageCount(_ messages: [String]) -> Int {
+        for (index, message) in messages.enumerated() where message.hasPrefix("{\"t\":\"end\"") {
+            return index + 1
+        }
+        return messages.count
+    }
+
+    private func sendWithRetry(_ message: String) async -> Int {
+        var code = await sendOne(message)
+        if code == 0 || code == 207 || WatchStatus.isPermissionError(code) || code == 200 { return code }
+        if code == 16 || code == 17 || code == 4 {
+            let (again, _) = await findWatch()
+            if let again { watchName = again }
+        }
+        try? await Task.sleep(nanoseconds: 800_000_000)
+        code = await sendOne(message)
+        return code
+    }
+
+    // MARK: Bridge calls as async functions (each with a timeout)
 
     private func auth() async -> (Bool, Int) {
-        await withCheckedContinuation { continuation in
+        // The user switches to Huawei Health and back, so allow plenty of time.
+        await bridgeCall(timeout: 120, fallback: (false, WatchStatus.timeout)) { done in
             GoViaWearBridge.auth(clientId: config.clientId,
                                   clientSecret: config.clientSecret,
                                   scheme: config.callbackScheme,
                                   schemeSecret: config.schemeSecret,
                                   srcPkg: WearEngineConfig.phonePackage,
                                   destPkg: WearEngineConfig.watchPackage,
-                                  completion: { ok, code in
-                continuation.resume(returning: (ok, code))
-            })
+                                  completion: { ok, code in done((ok, code)) })
         }
     }
 
     private func findWatch() async -> (String?, Int) {
-        await withCheckedContinuation { continuation in
-            GoViaWearBridge.findWatch(completion: { name, code in
-                continuation.resume(returning: (name, code))
-            })
+        await bridgeCall(timeout: 10, fallback: (nil, WatchStatus.timeout)) { done in
+            GoViaWearBridge.findWatch(completion: { name, code in done((name, code)) })
         }
     }
 
     private func pingApp() async -> Int {
-        await withCheckedContinuation { continuation in
+        await bridgeCall(timeout: 8, fallback: WatchStatus.timeout) { done in
             GoViaWearBridge.pingWatchApp(srcPkg: WearEngineConfig.phonePackage,
                                           destPkg: WearEngineConfig.watchPackage,
-                                          completion: { code in
-                continuation.resume(returning: code)
-            })
+                                          completion: { code in done(code) })
         }
     }
 
     private func sendOne(_ text: String) async -> Int {
-        await withCheckedContinuation { continuation in
+        await bridgeCall(timeout: 15, fallback: WatchStatus.timeout) { done in
             GoViaWearBridge.send(text: text,
                                   srcPkg: WearEngineConfig.phonePackage,
                                   srcFp: WearEngineConfig.phoneFingerprint,
                                   destPkg: WearEngineConfig.watchPackage,
                                   destFp: config.watchFingerprint,
-                                  completion: { code in
-                continuation.resume(returning: code)
-            })
+                                  completion: { code in done(code) })
         }
     }
 
     private func registerReceiver() async -> Int {
-        await withCheckedContinuation { continuation in
-            // Messages travel from the watch (source) to the phone (destination).
-            GoViaWearBridge.registerReceiver(srcPkg: WearEngineConfig.watchPackage,
-                                                    srcFp: config.watchFingerprint,
-                                                    destPkg: WearEngineConfig.phonePackage,
-                                                    destFp: WearEngineConfig.phoneFingerprint,
+        await bridgeCall(timeout: 10, fallback: WatchStatus.timeout) { done in
+            // Same identities as send(): this app is the source, the watch app the destination
+            // (as in Huawei's iOS sample). Swapping them means watch messages never arrive.
+            GoViaWearBridge.registerReceiver(srcPkg: WearEngineConfig.phonePackage,
+                                                    srcFp: WearEngineConfig.phoneFingerprint,
+                                                    destPkg: WearEngineConfig.watchPackage,
+                                                    destFp: config.watchFingerprint,
                                                     onMessage: { [weak self] text in
                                                         self?.appReachable = true
                                                         self?.onMessage?(text)
                                                     },
-                                                    completion: { code in
-                                                        continuation.resume(returning: code)
-                                                    })
+                                                    completion: { code in done(code) })
         }
     }
 }

@@ -16,7 +16,8 @@ GoVia gồm một app trên đồng hồ Huawei và một app trên iPhone. GoVi
 - Để hiện bản đồ, tìm địa chỉ và tìm đường, app gửi yêu cầu tới các dịch vụ bản đồ mở: OpenFreeMap (ô bản đồ), Photon (tìm địa chỉ), OSRM tại routing.openstreetmap.de (tìm đường) và Overpass API (đường xung quanh). Các yêu cầu này chứa từ khoá tìm kiếm hoặc toạ độ điểm đi và điểm đến, nhưng không chứa tên, email hay mã định danh của bạn. Các dịch vụ này có chính sách riêng về nhật ký truy cập.
 - App gửi lộ trình sang đồng hồ qua HUAWEI Wear Engine và app Huawei Health của Huawei.
 - Khi bạn chia sẻ một địa điểm từ Google Maps hay Apple Maps sang GoVia, app mở đường link đó để đọc toạ độ. Nếu link không có toạ độ, app tìm tên địa điểm bằng dịch vụ tìm kiếm của Apple (MapKit), Photon và Nominatim của OpenStreetMap.
-- App không lưu lịch sử chuyến đi.
+- App không lưu lịch sử chuyến đi. Danh sách "Tìm kiếm gần đây" (tối đa 10 địa điểm) chỉ lưu trên iPhone của bạn, không gửi đi đâu, và bạn xoá được bất cứ lúc nào.
+- Khi bạn gõ tìm kiếm, app hiện gợi ý bằng dịch vụ tìm kiếm của Apple (MapKit).
 
 **Liên hệ:** voquangnhaute@gmail.com
 
@@ -32,7 +33,8 @@ GoVia gồm một app trên đồng hồ Huawei và một app trên iPhone. GoVi
 - To show the map, search for places and calculate routes, the app sends requests to open map services: OpenFreeMap (map tiles), Photon (place search), OSRM at routing.openstreetmap.de (routing) and the Overpass API (nearby roads). These requests contain search text or start and destination coordinates, but no name, email or identifier of yours. These services have their own access-log policies.
 - The app sends routes to the watch through HUAWEI Wear Engine and Huawei's Huawei Health app.
 - When you share a place from Google Maps or Apple Maps to GoVia, the app opens that link to read its coordinates. If the link has none, the app searches the place name with Apple's search (MapKit), Photon and OpenStreetMap Nominatim.
-- The app does not store trip history.
+- The app does not store trip history. The "Recent searches" list (up to 10 places) is stored only on your iPhone, is never sent anywhere, and can be cleared at any time.
+- While you type, the app shows suggestions from Apple's search (MapKit).
 
 **Contact:** voquangnhaute@gmail.com
 

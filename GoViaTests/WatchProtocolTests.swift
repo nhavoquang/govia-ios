@@ -1,0 +1,207 @@
+import CoreLocation
+import XCTest
+@testable import GoVia
+
+/// Checks the exact messages the iPhone sends to the watch (docs/watch-protocol.md).
+/// Every message is also printed as "GOVIA_MSG <json>" so CI can hand them to the watch's own decoder.
+final class WatchProtocolTests: XCTestCase {
+
+    // MARK: Decoder (mirror of the watch's decoder)
+
+    private static let alphabet = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_")
+
+    private func decodeInts(_ z: String) throws -> [Int] {
+        var out: [Int] = []
+        var value = 0, shift = 1
+        for ch in z {
+            guard let i = Self.alphabet.firstIndex(of: ch) else { throw NSError(domain: "bad char \(ch)", code: 1) }
+            if i >= 32 {
+                value += (i - 32) * shift
+                shift *= 32
+            } else {
+                value += i * shift
+                out.append(value % 2 == 0 ? value / 2 : -(value + 1) / 2)
+                value = 0
+                shift = 1
+            }
+        }
+        XCTAssertEqual(shift, 1, "unterminated varint")
+        return out
+    }
+
+    // MARK: Fixtures
+
+    private let origin = CLLocationCoordinate2D(latitude: 21.0245, longitude: 105.8412)
+
+    private func coord(_ x: Double, _ y: Double) -> CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: origin.latitude + y / 110_540,
+                               longitude: origin.longitude + x / (cos(origin.latitude * .pi / 180) * 111_320))
+    }
+
+    /// A long zig-zag route (forces several route messages) with turns.
+    private func fixtureRoute() -> RouteResult {
+        var pts: [CLLocationCoordinate2D] = []
+        for i in 0..<400 {
+            let x = Double(i) * 23.0
+            let y = (i % 2 == 0 ? 0.0 : 35.0) + Double(i / 50) * 120
+            pts.append(coord(x, y))
+        }
+        var turns: [RouteTurn] = []
+        for k in stride(from: 40, to: 400, by: 40) {
+            turns.append(RouteTurn(direction: k % 80 == 0 ? "left" : "right", distance: 900,
+                                   street: "Phố \"Hàng\" Trống \\ \(k)", location: pts[k]))
+        }
+        turns.append(RouteTurn(direction: "arrive", distance: 120, street: "Hồ Hoàn Kiếm", location: pts.last!))
+        return RouteResult(coordinates: pts, distance: 9_800, duration: 1_500, turns: turns)
+    }
+
+    private func fixtureFeatures() -> MapFeatures {
+        var f = MapFeatures()
+        for i in 0..<60 {
+            let y = Double(i % 10) * 40 - 100
+            f.roads.append(RoadLine(cls: i % 4, name: i % 3 == 0 ? "Đường Trần Hưng Đạo \(i)" : (i % 3 == 1 ? "Kiệt 152 Lý Tự Trọng" : nil),
+                                    points: (0..<25).map { coord(Double(i) * 150 + Double($0) * 30, y + Double($0 % 3) * 8) }))
+        }
+        f.water.append(WaterArea(points: (0..<200).map { k in
+            let a = Double(k) / 200 * 2 * .pi
+            return coord(2000 + 300 * cos(a), 300 + 180 * sin(a))
+        }))
+        return f
+    }
+
+    // MARK: Tests
+
+    func testEncodingExamplesFromSpec() {
+        XCTAssertEqual([0, 1, -1, 15, -16, 16, 1000, -43].map(WatchPacker.encodeInt),
+                       ["0", "2", "1", "U", "V", "W1", "m-1", "r2"])
+        XCTAssertEqual(WatchPacker.encodeRoute([[-2, 0], [-3, -43], [-72, -40]]),
+                       ["{\"t\":\"route\",\"k\":0,\"z\":\"301r2f46\"}"])
+    }
+
+    func testFullMessageSetRoundTrips() throws {
+        var packed = try XCTUnwrap(WatchPacker.build(route: fixtureRoute(), features: fixtureFeatures()))
+        packed.destinationName = "Hồ \"Gươm\" – Hoàn Kiếm, Hà Nội, Việt Nam rất dài rất dài"
+        packed.mode = "moto"
+        let messages = WatchPacker.messages(for: packed, routeId: 7)
+
+        var kinds: [String] = []
+        var routePoints: [[Int]] = []
+        var turnCount = 0
+        var startN = -1
+        var roadsDecoded = 0, namesDecoded = 0, waterDecoded = 0
+        for (i, text) in messages.enumerated() {
+            print("GOVIA_MSG " + text)
+            XCTAssertLessThanOrEqual(text.utf8.count, WatchPacker.maxMessageBytes, "message \(i) too big")
+            let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any], "message \(i) is not JSON")
+            let t = try XCTUnwrap(obj["t"] as? String)
+            kinds.append(t)
+            switch t {
+            case "start":
+                XCTAssertEqual(obj["v"] as? Int, 2)
+                XCTAssertEqual(obj["id"] as? Int, 7)
+                XCTAssertEqual(obj["md"] as? String, "moto")
+                XCTAssertLessThanOrEqual((obj["dst"] as? String ?? "").count, 40)
+                startN = try XCTUnwrap(obj["n"] as? Int)
+            case "turns":
+                turnCount += (obj["d"] as? [[Any]])?.count ?? 0
+            case "route":
+                let ints = try decodeInts(try XCTUnwrap(obj["z"] as? String))
+                XCTAssertEqual(ints.count % 2, 0)
+                var x = 0, y = 0
+                for j in stride(from: 0, to: ints.count, by: 2) {
+                    x += ints[j]; y += ints[j + 1]
+                    routePoints.append([x, y])
+                }
+            case "roads":
+                XCTAssertEqual(obj["id"] as? Int, 7)
+                let ints = try decodeInts(try XCTUnwrap(obj["z"] as? String))
+                var k = 0
+                while k < ints.count {
+                    let cls = ints[k], count = ints[k + 1]
+                    XCTAssert((0...3).contains(cls)); XCTAssertGreaterThanOrEqual(count, 2)
+                    k += 2 + count * 2
+                    roadsDecoded += 1
+                }
+                XCTAssertEqual(k, ints.count, "roads message \(i) has trailing data")
+            case "names":
+                XCTAssertEqual(obj["id"] as? Int, 7)
+                for entry in try XCTUnwrap(obj["d"] as? [[Any]]) {
+                    XCTAssertNotNil(entry[0] as? String)
+                    let pts = try decodeInts(try XCTUnwrap(entry[2] as? String))
+                    XCTAssert(pts.count >= 4 && pts.count % 2 == 0)
+                    namesDecoded += 1
+                }
+            case "water":
+                XCTAssertEqual(obj["id"] as? Int, 7)
+                let ints = try decodeInts(try XCTUnwrap(obj["z"] as? String))
+                var k = 0
+                while k < ints.count {
+                    let count = ints[k]
+                    XCTAssertGreaterThanOrEqual(count, 3)
+                    k += 1 + count * 2
+                    waterDecoded += 1
+                }
+                XCTAssertEqual(k, ints.count)
+            case "end":
+                XCTAssertEqual(obj["id"] as? Int, 7)
+            default:
+                XCTFail("unknown message type \(t)")
+            }
+        }
+
+        // Order: start, turns…, route…, end, then map detail.
+        XCTAssertEqual(kinds.first, "start")
+        let endIndex = try XCTUnwrap(kinds.firstIndex(of: "end"))
+        XCTAssertEqual(startN, endIndex - 1, "start.n must count turns + route messages")
+        XCTAssert(kinds[1..<endIndex].allSatisfy { $0 == "turns" || $0 == "route" })
+        XCTAssert(kinds[(endIndex + 1)...].allSatisfy { ["roads", "names", "water"].contains($0) })
+
+        XCTAssertEqual(routePoints, packed.route, "route must decode to exactly what was packed")
+        XCTAssertEqual(turnCount, packed.turns.count)
+        XCTAssert(packed.turns.allSatisfy { $0.at >= 0 && $0.at < packed.route.count })
+        XCTAssertGreaterThan(roadsDecoded, 0)
+        XCTAssertEqual(namesDecoded, packed.names.count)
+        XCTAssertEqual(waterDecoded, packed.water.count)
+        XCTAssertGreaterThan(waterDecoded, 0)
+        print("GOVIA_SUMMARY messages=\(messages.count) bytes=\(messages.reduce(0) { $0 + $1.utf8.count }) route=\(routePoints.count) turns=\(turnCount) roads=\(roadsDecoded) names=\(namesDecoded) water=\(waterDecoded)")
+    }
+
+    func testRouteWithoutMapDetail() throws {
+        let packed = try XCTUnwrap(WatchPacker.build(route: fixtureRoute(), features: MapFeatures()))
+        let messages = WatchPacker.messages(for: packed, routeId: 1)
+        XCTAssertEqual(messages.last.flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }?["t"] as? String, "end")
+    }
+
+    @MainActor
+    func testWatchMessagesAreHandled() {
+        // Malformed or unknown messages from the watch must not crash.
+        let model = NavModel()
+        for text in ["", "{", "null", "{\"t\":5}", "{\"t\":\"reroute\"}", "{\"t\":\"reroute\",\"at\":[1]}",
+                     "{\"t\":\"ack\",\"id\":3}", "{\"t\":\"started\",\"id\":3}", "{\"t\":\"arrived\",\"id\":3}", "{\"t\":\"zzz\"}"] {
+            model.handleWatchMessage(text)
+        }
+        XCTAssertEqual(model.sendStatus, "Đồng hồ báo đã đến nơi.")
+        model.handleWatchMessage("{\"t\":\"ack\",\"id\":4}")
+        XCTAssertEqual(model.sendStatus, "Đồng hồ đã nhận đủ lộ trình.")
+    }
+
+    func testRouteIsSentBeforeMapDetail() throws {
+        // The link treats messages up to "end" as the route; a failure after that is only map detail.
+        let packed = try XCTUnwrap(WatchPacker.build(route: fixtureRoute(), features: fixtureFeatures()))
+        let messages = WatchPacker.messages(for: packed, routeId: 9)
+        let core = HuaweiWatchLink.routeMessageCount(messages)
+        XCTAssertTrue(messages[core - 1].hasPrefix("{\"t\":\"end\""))
+        XCTAssertLessThan(core, messages.count, "fixture should have map detail after the route")
+        for message in messages[core...] {
+            XCTAssertFalse(message.hasPrefix("{\"t\":\"route\"") || message.hasPrefix("{\"t\":\"turns\""))
+        }
+    }
+
+    func testSharedLinkParsing() {
+        let url = URL(string: "https://www.google.com/maps/place/H%E1%BB%93+Ho%C3%A0n+Ki%E1%BA%BFm/@21.0287797,105.8498886,17z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d21.0287747!4d105.8524635")!
+        let parsed = SharedLink.parse(url)
+        XCTAssertEqual(parsed.place?.latitude ?? 0, 21.0287747, accuracy: 1e-6)
+        XCTAssertEqual(parsed.name, "Hồ Hoàn Kiếm")
+        XCTAssertEqual(SharedLink.queries(name: "", lines: ["TOXIC City, 62-63 Trần Văn Trứ, Hòa Cường, Đà Nẵng 550000"], extra: nil).first, "TOXIC City")
+    }
+}

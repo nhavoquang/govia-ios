@@ -42,6 +42,26 @@ jobs:
             build | tee build.log | grep -E "error:|warning:|BUILD" || true
           grep -q "BUILD SUCCEEDED" build.log
 
+      - name: Run unit tests (watch protocol) and save the exact messages
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project GoVia.xcodeproj \
+            -scheme GoVia \
+            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            -derivedDataPath build-test \
+            CODE_SIGNING_ALLOWED=NO \
+            $WE_SETTINGS | tee test.log | grep -E "error:|Test Case|GOVIA_SUMMARY|TEST (SUCCEEDED|FAILED)" || true
+          grep -q "TEST SUCCEEDED" test.log
+          grep -o "GOVIA_MSG .*" test.log | sed 's/^GOVIA_MSG //' > watch-messages.txt
+          wc -l watch-messages.txt
+
+      - name: Upload watch messages
+        uses: actions/upload-artifact@v4
+        with:
+          name: watch-messages
+          path: watch-messages.txt
+
       - name: Zip simulator app (for Appetize.io or a Mac simulator)
         run: |
           cd build/Build/Products/Debug-iphonesimulator
@@ -88,3 +108,4 @@ jobs:
           path: |
             build.log
             build-device.log
+            test.log

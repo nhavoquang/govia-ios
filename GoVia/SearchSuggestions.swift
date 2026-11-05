@@ -1,0 +1,115 @@
+import CoreLocation
+import Foundation
+import MapKit
+
+/// Live suggestions while typing, from Apple's search completer (built for autocomplete, free, no key).
+@MainActor
+final class SearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterDelegate {
+    struct Suggestion: Identifiable {
+        let id = UUID()
+        let title: String
+        let subtitle: String
+        fileprivate let completion: MKLocalSearchCompletion
+    }
+
+    @Published private(set) var suggestions: [Suggestion] = []
+
+    private let completer = MKLocalSearchCompleter()
+
+    override init() {
+        super.init()
+        completer.delegate = self
+        completer.resultTypes = [.pointOfInterest, .address]
+    }
+
+    func update(_ text: String, near: CLLocationCoordinate2D?) {
+        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.count >= 2, !SharedLink.looksShared(query) else {
+            completer.cancel()
+            suggestions = []
+            return
+        }
+        if let near {
+            completer.region = MKCoordinateRegion(center: near, latitudinalMeters: 50_000, longitudinalMeters: 50_000)
+        }
+        completer.queryFragment = query
+    }
+
+    func clear() {
+        completer.cancel()
+        suggestions = []
+    }
+
+    /// Turns a suggestion into a place with coordinates.
+    func resolve(_ suggestion: Suggestion) async -> Place? {
+        let request = MKLocalSearch.Request(completion: suggestion.completion)
+        guard let item = try? await MKLocalSearch(request: request).start().mapItems.first else { return nil }
+        return Place(name: item.name ?? suggestion.title,
+                     detail: suggestion.subtitle.isEmpty ? (item.placemark.title ?? "") : suggestion.subtitle,
+                     coordinate: item.placemark.coordinate)
+    }
+
+    nonisolated func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
+        let items = completer.results.prefix(8).map {
+            Suggestion(title: $0.title, subtitle: $0.subtitle, completion: $0)
+        }
+        Task { @MainActor in self.suggestions = Array(items) }
+    }
+
+    nonisolated func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
+        Task { @MainActor in self.suggestions = [] }
+    }
+}
+
+/// The last places you picked, stored only on this iPhone.
+@MainActor
+final class RecentPlaces: ObservableObject {
+    struct Item: Codable, Identifiable, Equatable {
+        var name: String
+        var detail: String
+        var lat: Double
+        var lon: Double
+        var id: String { "\(name)|\(String(format: "%.5f,%.5f", lat, lon))" }
+
+        var place: Place {
+            Place(name: name, detail: detail, coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon))
+        }
+    }
+
+    @Published private(set) var items: [Item] = []
+
+    private let key = "recentPlaces.v1"
+    private let limit = 10
+
+    init() {
+        if let data = UserDefaults.standard.data(forKey: key),
+           let saved = try? JSONDecoder().decode([Item].self, from: data) {
+            items = saved
+        }
+    }
+
+    func add(_ place: Place) {
+        let item = Item(name: place.name, detail: place.detail,
+                        lat: place.coordinate.latitude, lon: place.coordinate.longitude)
+        items.removeAll { $0.id == item.id || $0.name == item.name && abs($0.lat - item.lat) < 0.0005 && abs($0.lon - item.lon) < 0.0005 }
+        items.insert(item, at: 0)
+        if items.count > limit { items = Array(items.prefix(limit)) }
+        save()
+    }
+
+    func remove(_ item: Item) {
+        items.removeAll { $0.id == item.id }
+        save()
+    }
+
+    func clearAll() {
+        items = []
+        save()
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(items) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
+    }
+}

@@ -7,6 +7,7 @@ struct ContentView: View {
     @State private var recenterToken = 0
     @State private var showWatchPreview = false
     @State private var showWatchSheet = false
+    @StateObject private var completer = SearchCompleter()
     @FocusState private var searchFocused: Bool
 
     var body: some View {
@@ -26,7 +27,14 @@ struct ContentView: View {
                 searchBar
                 if !nav.results.isEmpty {
                     resultsList
-                } else {
+                } else if searchFocused && nav.searchText.isEmpty && !nav.recents.items.isEmpty {
+                    RecentList(recents: nav.recents) { place in
+                        searchFocused = false
+                        nav.choose(place, from: location.location)
+                    }
+                } else if searchFocused && !completer.suggestions.isEmpty {
+                    suggestionList
+                } else if !searchFocused {
                     HStack {
                         WatchChip(link: nav.watchLink) { showWatchSheet = true }
                         Spacer()
@@ -94,7 +102,16 @@ struct ContentView: View {
             TextField("Tìm địa điểm, địa chỉ...", text: $nav.searchText)
                 .focused($searchFocused)
                 .submitLabel(.search)
-                .onSubmit { nav.runSearch(near: location.location?.coordinate, from: location.location) }
+                .autocorrectionDisabled()
+                .onSubmit {
+                    completer.clear()
+                    nav.runSearch(near: location.location?.coordinate, from: location.location)
+                }
+                .onChange(of: nav.searchText) { text in
+                    guard searchFocused else { return }
+                    if !nav.results.isEmpty { nav.results = [] }
+                    completer.update(text, near: location.location?.coordinate)
+                }
             if nav.isSearching {
                 ProgressView()
             } else if !nav.searchText.isEmpty || nav.destination != nil {
@@ -106,6 +123,50 @@ struct ContentView: View {
             }
         }
         .padding(12)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    private var suggestionList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(completer.suggestions) { suggestion in
+                    Button {
+                        searchFocused = false
+                        Task { @MainActor in
+                            nav.isSearching = true
+                            let place = await completer.resolve(suggestion)
+                            nav.isSearching = false
+                            completer.clear()
+                            if let place {
+                                nav.choose(place, from: location.location)
+                            } else {
+                                nav.searchText = suggestion.title
+                                nav.runSearch(near: location.location?.coordinate, from: location.location)
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "mappin.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(.teal)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(suggestion.title).foregroundStyle(.primary).lineLimit(1)
+                                if !suggestion.subtitle.isEmpty {
+                                    Text(suggestion.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, 12)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    Divider().padding(.leading, 48)
+                }
+            }
+        }
+        .frame(maxHeight: 340)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
 
@@ -334,5 +395,66 @@ struct WatchSheet: View {
         }
         .padding(20)
         .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// "Tìm kiếm gần đây": shown when the search box is focused and empty.
+struct RecentList: View {
+    @ObservedObject var recents: RecentPlaces
+    var onPick: (Place) -> Void
+
+    var body: some View {
+        if !recents.items.isEmpty { list }
+    }
+
+    private var list: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Tìm kiếm gần đây").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                Spacer()
+                Button("Xoá hết") { recents.clearAll() }
+                    .font(.footnote)
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            .padding(.bottom, 4)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(recents.items) { item in
+                        HStack(spacing: 12) {
+                            Button {
+                                onPick(item.place)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "clock.arrow.circlepath")
+                                        .font(.title3)
+                                        .foregroundStyle(.secondary)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.name).foregroundStyle(.primary).lineLimit(1)
+                                        if !item.detail.isEmpty {
+                                            Text(item.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            Button {
+                                recents.remove(item)
+                            } label: {
+                                Image(systemName: "xmark").font(.caption).foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.vertical, 10)
+                        .padding(.horizontal, 12)
+                        Divider().padding(.leading, 48)
+                    }
+                }
+            }
+        }
+        .frame(maxHeight: 340)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
     }
 }
