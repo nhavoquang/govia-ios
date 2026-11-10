@@ -70,57 +70,61 @@ struct FloatingTabBar: View {
     @Namespace private var pill
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 6) {
             item(.watch, "Đồng hồ", "applewatch", badge: WatchState(link: link).color)
             item(.map, "Bản đồ", "map", badge: nil)
             item(.settings, "Cài đặt", "gearshape", badge: nil)
         }
-        .padding(6)
-        .background(.ultraThinMaterial, in: Capsule())
+        .padding(7)
+        .background(.regularMaterial, in: Capsule())
         .overlay(Capsule().stroke(Color.white.opacity(0.1)))
         .shadow(color: .black.opacity(0.25), radius: 16, y: 6)
-        .padding(.horizontal, 40)
+        .padding(.horizontal, 20)
     }
 
+    /// Unselected tabs are icons only; the selected one grows into a pill with its name (like the user's other app).
     private func item(_ value: AppTab, _ title: String, _ symbol: String, badge: Color?) -> some View {
         let selected = tab == value
         return Button {
             guard tab != value else { return }
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            withAnimation(.spring(response: 0.35, dampingFraction: 0.68)) { tab = value }
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.75)) { tab = value }
         } label: {
-            VStack(spacing: 3) {
-                // Filled icon when selected, outline otherwise.
+            HStack(spacing: 8) {
                 Image(systemName: symbol)
                     .symbolVariant(selected ? .fill : .none)
-                    .font(.system(size: 19, weight: .semibold))
+                    .font(.system(size: 21, weight: .semibold))
+                    .scaleEffect(selected ? 1.08 : 1)
                     .overlay(alignment: .topTrailing) {
                         if let badge {
-                            Circle().fill(badge).frame(width: 8, height: 8).offset(x: 5, y: -2)
+                            Circle().fill(badge).frame(width: 9, height: 9)
+                                .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 1.5))
+                                .offset(x: 4, y: -3)
                         }
                     }
-                    // The selected icon grows, the others shrink a little (springy, like Facebook's tab bar).
-                    .scaleEffect(selected ? 1.22 : 0.9)
-                    .offset(y: selected ? -1 : 0)
-                Text(title)
-                    .font(.system(size: 11, weight: selected ? .bold : .medium, design: .rounded))
-                    .scaleEffect(selected ? 1.05 : 0.95)
+                if selected {
+                    Text(title)
+                        .font(.system(size: 16, weight: .bold, design: .rounded))
+                        .lineLimit(1)
+                        .fixedSize()
+                        .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .leading)))
+                }
             }
-            .foregroundStyle(selected ? Theme.teal : Color.primary.opacity(0.6))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+            .foregroundStyle(selected ? Theme.teal : Color.primary.opacity(0.7))
+            .padding(.horizontal, selected ? 22 : 0)
+            .frame(height: 52)
+            .frame(maxWidth: selected ? nil : .infinity)
             .background {
-                // One highlight that slides between the tabs.
+                // One highlight that slides and stretches between the tabs.
                 if selected {
                     Capsule()
-                        .fill(Theme.teal.opacity(0.16))
+                        .fill(Theme.teal.opacity(0.18))
                         .matchedGeometryEffect(id: "pill", in: pill)
                 }
             }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .animation(.spring(response: 0.35, dampingFraction: 0.68), value: selected)
         .accessibilityLabel(title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -128,6 +132,7 @@ struct FloatingTabBar: View {
 
 /// Watch connection summarised for chips, badges and cards.
 /// Orange: no watch. Yellow: watch found, GoVia on it has not answered. Green: both talk.
+@MainActor
 struct WatchState {
     let link: HuaweiWatchLink
 
