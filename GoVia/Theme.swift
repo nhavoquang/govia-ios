@@ -28,7 +28,7 @@ struct PrimaryButtonStyle: ButtonStyle {
 
 /// Tinted secondary action, used next to the primary one.
 struct SoftButtonStyle: ButtonStyle {
-    var tint: Color = Theme.teal
+    var tint: Color = .primary
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -37,22 +37,23 @@ struct SoftButtonStyle: ButtonStyle {
             .foregroundStyle(tint)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
-            .background(tint.opacity(configuration.isPressed ? 0.25 : 0.14), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(tint.opacity(configuration.isPressed ? 0.16 : 0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .opacity(isEnabled ? 1 : 0.4)
     }
 }
 
-/// Coloured rounded-square icon, like the rows of iOS Settings.
+/// Rounded-square icon for list rows. Monochrome on purpose: colour is kept for the one accent and for status.
 struct IconTile: View {
     var symbol: String
-    var color: Color = Theme.teal
+    /// Kept for call sites; tiles are neutral so the screen does not turn into a rainbow.
+    var color: Color = .primary
 
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: 14, weight: .semibold))
-            .foregroundStyle(.white)
+            .foregroundStyle(.primary)
             .frame(width: 30, height: 30)
-            .background(color.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 

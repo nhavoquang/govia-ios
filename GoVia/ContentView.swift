@@ -110,7 +110,8 @@ struct FloatingTabBar: View {
                         .transition(.opacity.combined(with: .scale(scale: 0.8, anchor: .leading)))
                 }
             }
-            .foregroundStyle(selected ? Theme.teal : Color.primary.opacity(0.7))
+            // Neutral colours: the selected tab is just brighter, no accent colour.
+            .foregroundStyle(selected ? Color.primary : Color.secondary)
             .padding(.horizontal, selected ? 22 : 0)
             .frame(height: 52)
             .frame(maxWidth: selected ? nil : .infinity)
@@ -118,7 +119,7 @@ struct FloatingTabBar: View {
                 // One highlight that slides and stretches between the tabs.
                 if selected {
                     Capsule()
-                        .fill(Theme.teal.opacity(0.18))
+                        .fill(Color.primary.opacity(0.12))
                         .matchedGeometryEffect(id: "pill", in: pill)
                 }
             }
@@ -235,7 +236,7 @@ struct MapScreen: View {
         } label: {
             Image(systemName: "location.fill")
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(Theme.teal)
+                .foregroundStyle(.primary)
                 .frame(width: 48, height: 48)
                 .background(.regularMaterial, in: Circle())
                 .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
@@ -249,7 +250,7 @@ struct MapScreen: View {
         HStack(spacing: 10) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Theme.teal)
+                .foregroundStyle(.secondary)
             TextField("Bạn muốn đi đâu?", text: $nav.searchText)
                 .font(.system(.body, design: .rounded))
                 .focused($searchFocused)
@@ -313,7 +314,7 @@ struct MapScreen: View {
                             }
                         }
                     } label: {
-                        PlaceRow(symbol: "mappin.and.ellipse", color: Theme.teal,
+                        PlaceRow(symbol: "mappin.and.ellipse", color: .secondary,
                                  title: suggestion.title, detail: suggestion.subtitle)
                     }
                     .buttonStyle(.plain)
@@ -334,7 +335,7 @@ struct MapScreen: View {
                         searchFocused = false
                         nav.choose(place, from: location.location)
                     } label: {
-                        PlaceRow(symbol: "mappin", color: .red, title: place.name, detail: place.detail)
+                        PlaceRow(symbol: "mappin", color: .secondary, title: place.name, detail: place.detail)
                     }
                     .buttonStyle(.plain)
                     Divider().padding(.leading, 60)
@@ -448,7 +449,7 @@ struct MapScreen: View {
                 } label: {
                     Label("Xem trước", systemImage: "eye")
                 }
-                .buttonStyle(SoftButtonStyle(tint: .secondary))
+                .buttonStyle(SoftButtonStyle())
                 .disabled(nav.watchRoute == nil)
             }
 
@@ -535,7 +536,7 @@ struct PlaceRow: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(color)
                 .frame(width: 34, height: 34)
-                .background(color.opacity(0.14), in: Circle())
+                .background(Color.primary.opacity(0.07), in: Circle())
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).foregroundStyle(.primary).lineLimit(1)
                 if !detail.isEmpty {
@@ -562,9 +563,9 @@ struct ModePicker: View {
                 } label: {
                     Image(systemName: item.symbol)
                         .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(mode == item ? Color.white : Color.secondary)
+                        .foregroundStyle(mode == item ? Color(.systemBackground) : Color.secondary)
                         .frame(width: 38, height: 34)
-                        .background(mode == item ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.clear), in: Capsule())
+                        .background(mode == item ? Color.primary : Color.clear, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(item.label)
@@ -676,7 +677,7 @@ struct PhoneGuidanceStatus: View {
                 }
             }
             .padding(12)
-            .background(Theme.teal.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
     }
 }

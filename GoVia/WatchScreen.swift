@@ -38,12 +38,11 @@ struct WatchScreen: View {
         return VStack(spacing: 16) {
             ZStack {
                 Circle()
-                    .fill(Theme.gradient)
+                    .fill(Color.primary.opacity(0.07))
                     .frame(width: 112, height: 112)
-                    .shadow(color: Theme.teal.opacity(0.45), radius: 20, y: 8)
                 Image(systemName: link.watchName == nil ? "applewatch.slash" : "applewatch")
                     .font(.system(size: 50, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
             }
             .overlay(alignment: .bottomTrailing) {
                 Circle().fill(state.color)
@@ -115,7 +114,7 @@ struct WatchScreen: View {
                     } label: {
                         Label("Xem trước", systemImage: "eye")
                     }
-                    .buttonStyle(SoftButtonStyle(tint: .secondary))
+                    .buttonStyle(SoftButtonStyle())
                     .disabled(nav.watchRoute == nil)
                 }
             } else {

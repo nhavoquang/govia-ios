@@ -46,8 +46,8 @@ struct SettingsScreen: View {
         return Section {
             HStack(spacing: 14) {
                 ZStack {
-                    Circle().fill(Theme.gradient).frame(width: 52, height: 52)
-                    Image(systemName: "applewatch").font(.system(size: 24, weight: .semibold)).foregroundStyle(.white)
+                    Circle().fill(Color.primary.opacity(0.08)).frame(width: 52, height: 52)
+                    Image(systemName: "applewatch").font(.system(size: 24, weight: .semibold)).foregroundStyle(.primary)
                 }
                 VStack(alignment: .leading, spacing: 3) {
                     Text(state.title).font(.headline)
@@ -165,13 +165,13 @@ struct SettingsScreen: View {
     }
 
     private var huaweiPill: (String, Color) {
-        link.isAuthorized ? ("Đã cho phép", Color.green) : ("Chưa cho phép", Color.orange)
+        link.isAuthorized ? ("Đã cho phép", Color.secondary) : ("Chưa cho phép", Color.orange)
     }
 
     private var locationPill: (String, Color) {
         switch location.authorization {
-        case .authorizedAlways: return ("Luôn luôn", Color.green)
-        case .authorizedWhenInUse: return ("Khi dùng app", Color.green)
+        case .authorizedAlways: return ("Luôn luôn", Color.secondary)
+        case .authorizedWhenInUse: return ("Khi dùng app", Color.secondary)
         case .denied, .restricted: return ("Đã tắt", Color.red)
         default: return ("Chưa hỏi", Color.orange)
         }
@@ -179,7 +179,7 @@ struct SettingsScreen: View {
 
     private var notificationPill: (String, Color) {
         switch notificationStatus {
-        case .authorized, .provisional, .ephemeral: return ("Đã cho phép", Color.green)
+        case .authorized, .provisional, .ephemeral: return ("Đã cho phép", Color.secondary)
         case .denied: return ("Đã tắt", Color.red)
         default: return ("Chưa hỏi", Color.orange)
         }
