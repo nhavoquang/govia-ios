@@ -28,6 +28,8 @@ final class NavModel: ObservableObject {
     private let roadsService = RoadsService()
     let watchLink = HuaweiWatchLink()
     let recents = RecentPlaces()
+    /// Turn-by-turn as iPhone notifications (mirrored to any Huawei watch by Huawei Health).
+    let guidance = PhoneGuidance()
     private let preview = PreviewWatchLink()
     private var routeTask: Task<Void, Never>?
     private var routeCounter = 0
@@ -35,6 +37,9 @@ final class NavModel: ObservableObject {
     init() {
         watchLink.onMessage = { [weak self] text in
             self?.handleWatchMessage(text)
+        }
+        guidance.onReroute = { [weak self] location in
+            self?.recalculate(from: location)
         }
     }
 
@@ -147,7 +152,13 @@ final class NavModel: ObservableObject {
         recalculate(from: location)
     }
 
+    func startPhoneGuidance() {
+        guard let route else { return }
+        guidance.start(route: route, destinationName: destinationName)
+    }
+
     func clear() {
+        guidance.stop()
         routeTask?.cancel()
         destination = nil
         destinationName = ""
@@ -183,6 +194,7 @@ final class NavModel: ObservableObject {
                 route = result
                 routeVersion += 1
                 isRouting = false
+                guidance.replace(route: result)
 
                 // The route alone is enough to navigate: allow sending right away,
                 // then add the surrounding roads for the watch map when Overpass answers.

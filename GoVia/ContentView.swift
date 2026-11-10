@@ -1,12 +1,168 @@
 import CoreLocation
 import SwiftUI
 
+enum AppTab: Hashable { case map, watch, settings }
+
+/// Root: three screens and a floating tab bar. The models live here so every screen shares them.
 struct ContentView: View {
     @StateObject private var location = LocationManager()
     @StateObject private var nav = NavModel()
+    @State private var tab: AppTab = .map
+    @State private var keyboardUp = false
+    @AppStorage("defaultMode") private var defaultMode = TravelMode.moto.rawValue
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            // The map stays alive under the other tabs, so it keeps its camera and route.
+            MapScreen(nav: nav, location: location, keyboardUp: $keyboardUp, openWatch: { tab = .watch })
+
+            if tab == .watch {
+                WatchScreen(nav: nav, link: nav.watchLink, openMap: { tab = .map })
+                    .transition(.opacity)
+            } else if tab == .settings {
+                SettingsScreen(nav: nav, location: location, link: nav.watchLink, defaultMode: $defaultMode)
+                    .transition(.opacity)
+            }
+
+            if !keyboardUp {
+                FloatingTabBar(tab: $tab, link: nav.watchLink)
+                    .padding(.bottom, 4)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .tint(Theme.teal)
+        .animation(.easeInOut(duration: 0.2), value: keyboardUp)
+        .animation(.easeInOut(duration: 0.18), value: tab)
+        .onAppear {
+            location.start()
+            if let mode = TravelMode(rawValue: defaultMode) { nav.mode = mode }
+        }
+        .onOpenURL { url in
+            if url.scheme == "govia" {
+                tab = .map
+                openSharedURL(url)
+            } else {
+                // Huawei Health returns here after the user authorizes GoVia.
+                nav.watchLink.handleOpenURL(url)
+            }
+        }
+    }
+
+    /// govia://open?text=... comes from the GoVia share extension (Google Maps > Share > GoVia).
+    @MainActor private func openSharedURL(_ url: URL) {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        guard let text = items.first(where: { $0.name == "text" })?.value, !text.isEmpty else { return }
+        Task { @MainActor in
+            // On a cold start, give GPS a moment so the route starts from where you are.
+            for _ in 0..<15 where location.location == nil {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+            nav.openShared(text, from: location.location)
+        }
+    }
+}
+
+// MARK: - Tab bar
+
+struct FloatingTabBar: View {
+    @Binding var tab: AppTab
+    @ObservedObject var link: HuaweiWatchLink
+    @Namespace private var pill
+
+    var body: some View {
+        HStack(spacing: 4) {
+            item(.watch, "Đồng hồ", "applewatch", badge: WatchState(link: link).color)
+            item(.map, "Bản đồ", "map", badge: nil)
+            item(.settings, "Cài đặt", "gearshape", badge: nil)
+        }
+        .padding(6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.1)))
+        .shadow(color: .black.opacity(0.25), radius: 16, y: 6)
+        .padding(.horizontal, 40)
+    }
+
+    private func item(_ value: AppTab, _ title: String, _ symbol: String, badge: Color?) -> some View {
+        let selected = tab == value
+        return Button {
+            guard tab != value else { return }
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.68)) { tab = value }
+        } label: {
+            VStack(spacing: 3) {
+                // Filled icon when selected, outline otherwise.
+                Image(systemName: symbol)
+                    .symbolVariant(selected ? .fill : .none)
+                    .font(.system(size: 19, weight: .semibold))
+                    .overlay(alignment: .topTrailing) {
+                        if let badge {
+                            Circle().fill(badge).frame(width: 8, height: 8).offset(x: 5, y: -2)
+                        }
+                    }
+                    // The selected icon grows, the others shrink a little (springy, like Facebook's tab bar).
+                    .scaleEffect(selected ? 1.22 : 0.9)
+                    .offset(y: selected ? -1 : 0)
+                Text(title)
+                    .font(.system(size: 11, weight: selected ? .bold : .medium, design: .rounded))
+                    .scaleEffect(selected ? 1.05 : 0.95)
+            }
+            .foregroundStyle(selected ? Theme.teal : Color.primary.opacity(0.6))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background {
+                // One highlight that slides between the tabs.
+                if selected {
+                    Capsule()
+                        .fill(Theme.teal.opacity(0.16))
+                        .matchedGeometryEffect(id: "pill", in: pill)
+                }
+            }
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .animation(.spring(response: 0.35, dampingFraction: 0.68), value: selected)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+/// Watch connection summarised for chips, badges and cards.
+/// Orange: no watch. Yellow: watch found, GoVia on it has not answered. Green: both talk.
+struct WatchState {
+    let link: HuaweiWatchLink
+
+    var color: Color {
+        guard link.watchName != nil else { return .orange }
+        return link.appReachable ? .green : .yellow
+    }
+
+    var title: String {
+        guard let name = link.watchName else { return "Chưa kết nối đồng hồ" }
+        return name
+    }
+
+    var subtitle: String {
+        if let problem = link.setupProblem { return problem }
+        guard link.watchName != nil else { return link.statusText }
+        return link.appReachable ? "Đã kết nối · GoVia đang mở" : "Hãy mở GoVia trên đồng hồ"
+    }
+
+    var short: String {
+        guard let name = link.watchName else { return "Chưa kết nối" }
+        return link.appReachable ? name : "\(name) · chưa mở GoVia"
+    }
+}
+
+// MARK: - Map screen
+
+struct MapScreen: View {
+    @ObservedObject var nav: NavModel
+    @ObservedObject var location: LocationManager
+    @Binding var keyboardUp: Bool
+    var openWatch: () -> Void
+
     @State private var recenterToken = 0
     @State private var showWatchPreview = false
-    @State private var showWatchSheet = false
     @StateObject private var completer = SearchCompleter()
     @FocusState private var searchFocused: Bool
 
@@ -25,12 +181,13 @@ struct ContentView: View {
 
             // Tapping anywhere outside the search box and its lists hides the keyboard.
             if searchFocused {
-                Color.black.opacity(0.001)
+                Color.black.opacity(0.25)
                     .ignoresSafeArea()
                     .onTapGesture { searchFocused = false }
+                    .transition(.opacity)
             }
 
-            VStack(spacing: 8) {
+            VStack(spacing: 10) {
                 searchBar
                 if !nav.results.isEmpty {
                     resultsList
@@ -41,77 +198,55 @@ struct ContentView: View {
                     }
                 } else if searchFocused && !completer.suggestions.isEmpty {
                     suggestionList
-                } else if !searchFocused {
-                    HStack {
-                        WatchChip(link: nav.watchLink) { showWatchSheet = true }
-                        Spacer()
-                    }
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 8)
+            .padding(.top, 6)
         }
-        .overlay(alignment: .bottomTrailing) {
-            // Hidden while typing: the keyboard would push it up over the search box.
-            if !searchFocused {
-            Button {
-                recenterToken += 1
-            } label: {
-                Image(systemName: "location.fill")
-                    .font(.title3)
-                    .padding(14)
-                    .background(.regularMaterial, in: Circle())
-            }
-            .padding(.trailing, 16)
-            .padding(.bottom, nav.destination == nil ? 110 : 250)
-            }
-        }
+        .animation(.easeInOut(duration: 0.2), value: searchFocused)
         .safeAreaInset(edge: .bottom) {
-            bottomPanel
-                .contentShape(Rectangle())
-                .onTapGesture { searchFocused = false }
+            if !searchFocused {
+                VStack(alignment: .trailing, spacing: 12) {
+                    locateButton
+                    bottomCard
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, Theme.tabBarClearance - 20)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
-        .sheet(isPresented: $showWatchSheet) {
-            WatchSheet(link: nav.watchLink)
-                .presentationDetents([.height(260)])
-        }
+        .onChange(of: searchFocused) { keyboardUp = $0 }
         .sheet(isPresented: $showWatchPreview) {
             if let watchRoute = nav.watchRoute {
                 WatchPreviewView(route: watchRoute)
                     .presentationDetents([.medium])
             }
         }
-        .onAppear { location.start() }
-        .onOpenURL { url in
-            if url.scheme == "govia" {
-                openSharedURL(url)
-            } else {
-                // Huawei Health returns here after the user authorizes GoVia.
-                nav.watchLink.handleOpenURL(url)
-            }
-        }
     }
 
-    /// govia://open?text=... comes from the GoVia share extension (Google Maps > Share > GoVia).
-    @MainActor private func openSharedURL(_ url: URL) {
-        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        guard let text = items.first(where: { $0.name == "text" })?.value, !text.isEmpty else { return }
-        searchFocused = false
-        Task { @MainActor in
-            // On a cold start, give GPS a moment so the route starts from where you are.
-            for _ in 0..<15 where location.location == nil {
-                try? await Task.sleep(nanoseconds: 200_000_000)
-            }
-            nav.openShared(text, from: location.location)
+    private var locateButton: some View {
+        Button {
+            recenterToken += 1
+        } label: {
+            Image(systemName: "location.fill")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(Theme.teal)
+                .frame(width: 48, height: 48)
+                .background(.regularMaterial, in: Circle())
+                .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
         }
+        .accessibilityLabel("Về vị trí của tôi")
     }
 
     // MARK: Search
 
     private var searchBar: some View {
         HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Tìm địa điểm, địa chỉ...", text: $nav.searchText)
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.teal)
+            TextField("Bạn muốn đi đâu?", text: $nav.searchText)
+                .font(.system(.body, design: .rounded))
                 .focused($searchFocused)
                 .submitLabel(.search)
                 .autocorrectionDisabled()
@@ -132,6 +267,7 @@ struct ContentView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                 }
+                .accessibilityLabel("Xoá")
             }
             if searchFocused {
                 Button("Huỷ") {
@@ -139,10 +275,18 @@ struct ContentView: View {
                     completer.clear()
                 }
                 .font(.subheadline.weight(.semibold))
+            } else {
+                watchDot
             }
         }
-        .padding(12)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .padding(.leading, 16)
+        .padding(.trailing, 8)
+        .frame(height: 54)
+        .floatingCard(radius: 27)
+    }
+
+    private var watchDot: some View {
+        WatchDot(link: nav.watchLink, action: openWatch)
     }
 
     private var suggestionList: some View {
@@ -164,30 +308,17 @@ struct ContentView: View {
                             }
                         }
                     } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "mappin.circle.fill")
-                                .font(.title3)
-                                .foregroundStyle(.teal)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(suggestion.title).foregroundStyle(.primary).lineLimit(1)
-                                if !suggestion.subtitle.isEmpty {
-                                    Text(suggestion.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                            }
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.vertical, 10)
-                        .padding(.horizontal, 12)
-                        .contentShape(Rectangle())
+                        PlaceRow(symbol: "mappin.and.ellipse", color: Theme.teal,
+                                 title: suggestion.title, detail: suggestion.subtitle)
                     }
                     .buttonStyle(.plain)
-                    Divider().padding(.leading, 48)
+                    Divider().padding(.leading, 60)
                 }
             }
         }
-        .frame(maxHeight: 340)
+        .frame(maxHeight: 360)
         .scrollDismissesKeyboard(.immediately)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .floatingCard(radius: 20)
     }
 
     private var resultsList: some View {
@@ -198,228 +329,250 @@ struct ContentView: View {
                         searchFocused = false
                         nav.choose(place, from: location.location)
                     } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(place.name).foregroundStyle(.primary)
-                            if !place.detail.isEmpty {
-                                Text(place.detail).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.vertical, 10)
-                        .padding(.horizontal, 12)
+                        PlaceRow(symbol: "mappin", color: .red, title: place.name, detail: place.detail)
                     }
-                    Divider()
+                    .buttonStyle(.plain)
+                    Divider().padding(.leading, 60)
                 }
             }
         }
-        .frame(maxHeight: 280)
+        .frame(maxHeight: 300)
         .scrollDismissesKeyboard(.immediately)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .floatingCard(radius: 20)
     }
 
-    // MARK: Bottom panel
+    // MARK: Bottom card
 
-    private var bottomPanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    @ViewBuilder
+    private var bottomCard: some View {
+        VStack(alignment: .leading, spacing: 14) {
             if location.authorization == .denied || location.authorization == .restricted {
-                HStack(spacing: 8) {
-                    Image(systemName: "location.slash").foregroundStyle(.orange)
-                    Text("GoVia cần quyền Vị trí để tìm đường từ chỗ bạn đứng.")
+                HStack(spacing: 10) {
+                    IconTile(symbol: "location.slash.fill", color: .orange)
+                    Text("Cần quyền Vị trí để tìm đường từ chỗ bạn đứng.")
                         .font(.footnote)
                     Spacer(minLength: 4)
-                    Button("Mở Cài đặt") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
-                    }
-                    .font(.footnote)
-                    .buttonStyle(.bordered)
+                    Button("Mở") { openSettings() }
+                        .font(.footnote.weight(.semibold))
                 }
             }
             if nav.destination == nil {
-                Text("Nhấn giữ trên bản đồ hoặc tìm địa chỉ để chọn điểm đến.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                idleContent
             } else {
-                Picker("Cách đi", selection: $nav.mode) {
-                    ForEach(TravelMode.allCases) { mode in
-                        Label(mode.label, systemImage: mode.symbol).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .onChange(of: nav.mode) { _ in nav.recalculate(from: location.location) }
-
-                routeSummary
-
-                HStack(spacing: 10) {
-                    Button {
-                        nav.sendToWatch()
-                    } label: {
-                        Label("Gửi sang đồng hồ", systemImage: "applewatch.radiowaves.left.and.right")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(nav.watchRoute == nil || nav.isSending)
-
-                    Button {
-                        showWatchPreview = true
-                    } label: {
-                        Image(systemName: "eye")
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(nav.watchRoute == nil)
-                }
-                .controlSize(.large)
-
-
-                if let status = nav.sendStatus {
-                    Text(status).font(.caption).foregroundStyle(.secondary)
-                }
+                routeContent
             }
-
             if let error = nav.errorText {
-                Text(error).font(.caption).foregroundStyle(.red)
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.red)
             }
-
             Text("© OpenStreetMap · OpenFreeMap · OSRM")
                 .font(.system(size: 9))
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.bottom, -8)
         }
-        .padding(16)
-        .background(.regularMaterial)
+        .padding(18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .floatingCard(radius: 28)
+    }
+
+    /// No destination yet: a greeting and the recent places as one-tap chips.
+    private var idleContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Đi đâu hôm nay?")
+                .font(.system(.title3, design: .rounded).weight(.bold))
+            if nav.recents.items.isEmpty {
+                Text("Tìm địa chỉ, hoặc nhấn giữ trên bản đồ để chọn điểm đến.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(nav.recents.items.prefix(8)) { item in
+                            Button {
+                                nav.choose(item.place, from: location.location)
+                            } label: {
+                                Label(item.name, systemImage: "clock.arrow.circlepath")
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 9)
+                                    .background(Color.primary.opacity(0.07), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var routeContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(nav.destinationName.isEmpty ? "Điểm đã chọn" : nav.destinationName)
+                        .font(.system(.title3, design: .rounded).weight(.bold))
+                        .lineLimit(2)
+                    routeMeta
+                }
+                Spacer(minLength: 0)
+                ModePicker(mode: $nav.mode)
+                    .onChange(of: nav.mode) { _ in nav.recalculate(from: location.location) }
+            }
+
+            Button {
+                nav.sendToWatch()
+            } label: {
+                HStack(spacing: 8) {
+                    if nav.isSending { ProgressView().tint(.white) } else { Image(systemName: "applewatch.radiowaves.left.and.right") }
+                    Text(nav.isSending ? "Đang gửi..." : "Gửi lên đồng hồ")
+                }
+            }
+            .buttonStyle(PrimaryButtonStyle())
+            .disabled(nav.watchRoute == nil || nav.isSending)
+
+            HStack(spacing: 10) {
+                PhoneGuidanceButton(guidance: nav.guidance,
+                                    canStart: nav.route != nil && !nav.isRouting,
+                                    start: { nav.startPhoneGuidance() })
+                Button {
+                    showWatchPreview = true
+                } label: {
+                    Label("Xem trước", systemImage: "eye")
+                }
+                .buttonStyle(SoftButtonStyle(tint: .secondary))
+                .disabled(nav.watchRoute == nil)
+            }
+
+            PhoneGuidanceStatus(guidance: nav.guidance)
+
+            if let status = nav.sendStatus {
+                Label(status, systemImage: "info.circle")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 
     @ViewBuilder
-    private var routeSummary: some View {
+    private var routeMeta: some View {
         if nav.isRouting {
-            HStack {
-                ProgressView()
-                Text("Đang tìm đường...")
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("Đang tìm đường...").font(.subheadline).foregroundStyle(.secondary)
             }
         } else if let route = nav.route {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(nav.destinationName).font(.headline).lineLimit(1)
-                Text("\(NavModel.distanceText(route.distance)) · \(NavModel.durationText(route.duration)) · \(route.turns.count) chỗ rẽ")
-                    .font(.subheadline)
-                if nav.usedDefaultStart {
-                    Text("Chưa có vị trí gần đó, đang xuất phát từ Hồ Hoàn Kiếm.")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                }
-                if nav.watchRoute == nil {
-                    Text("Đang chuẩn bị bản đồ cho đồng hồ...")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
-}
-
-/// Shows whether the watch is reachable and lets the user connect.
-struct WatchStatusRow: View {
-    @ObservedObject var link: HuaweiWatchLink
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: link.watchName == nil ? "applewatch.slash" : "applewatch")
-                .foregroundStyle(link.watchName == nil ? Color.secondary : Color.green)
-            Text(link.setupProblem ?? link.statusText)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(2)
-            Spacer(minLength: 4)
-            if link.setupProblem == nil {
-                if link.isBusy {
-                    ProgressView()
-                } else {
-                    Button("Kết nối") {
-                        Task { await link.connect() }
-                    }
-                    .font(.caption)
-                    .buttonStyle(.bordered)
-                }
-            }
-        }
-    }
-}
-
-/// Always-visible watch connection state under the search bar; tap for details.
-/// Orange: no watch found. Yellow: watch found but the GoVia watch app has not answered. Green: both talk.
-struct WatchChip: View {
-    @ObservedObject var link: HuaweiWatchLink
-    var onTap: () -> Void
-
-    private var color: Color {
-        guard link.watchName != nil else { return .orange }
-        return link.appReachable ? .green : .yellow
-    }
-
-    private var label: String {
-        guard let name = link.watchName else { return "Chưa kết nối đồng hồ" }
-        return link.appReachable ? "Đã kết nối: \(name)" : "\(name): chưa mở GoVia"
-    }
-
-    var body: some View {
-        Button(action: onTap) {
             HStack(spacing: 6) {
-                Circle()
-                    .fill(color)
-                    .frame(width: 8, height: 8)
-                Image(systemName: "applewatch")
-                Text(label)
-                    .lineLimit(1)
-                if link.isBusy { ProgressView().controlSize(.mini) }
+                Text(NavModel.durationText(route.duration))
+                    .font(.system(.headline, design: .rounded))
+                    .foregroundStyle(Theme.teal)
+                Text("·").foregroundStyle(.secondary)
+                Text(NavModel.distanceText(route.distance))
+                Text("·").foregroundStyle(.secondary)
+                Text("\(route.turns.count) chỗ rẽ")
             }
-            .font(.footnote.weight(.medium))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(.regularMaterial, in: Capsule())
+            .font(.subheadline)
+            if nav.usedDefaultStart {
+                Text("Chưa có vị trí, đang xuất phát từ Hồ Hoàn Kiếm.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+            } else if nav.watchRoute == nil {
+                Text("Đang chuẩn bị bản đồ cho đồng hồ...")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func openSettings() {
+        if let url = URL(string: UIApplication.openSettingsURLString) {
+            UIApplication.shared.open(url)
+        }
+    }
+}
+
+/// The watch state at a glance, inside the search bar; opens the Watch tab.
+struct WatchDot: View {
+    @ObservedObject var link: HuaweiWatchLink
+    var action: () -> Void
+
+    var body: some View {
+        let state = WatchState(link: link)
+        Button(action: action) {
+            Image(systemName: "applewatch")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 38, height: 38)
+                .background(Color.primary.opacity(0.07), in: Circle())
+                .overlay(alignment: .topTrailing) {
+                    Circle().fill(state.color).frame(width: 10, height: 10)
+                        .overlay(Circle().stroke(Color(.systemBackground), lineWidth: 2))
+                }
         }
         .buttonStyle(.plain)
+        .accessibilityLabel("Đồng hồ: \(state.short)")
     }
 }
 
-/// Details of the watch connection, with the Connect button.
-struct WatchSheet: View {
-    @ObservedObject var link: HuaweiWatchLink
+/// One row of a place list: tinted icon, name, detail.
+struct PlaceRow: View {
+    var symbol: String
+    var color: Color
+    var title: String
+    var detail: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("Đồng hồ").font(.title3.bold())
-            HStack(spacing: 12) {
-                Image(systemName: link.watchName == nil ? "applewatch.slash" : "applewatch")
-                    .font(.largeTitle)
-                    .foregroundStyle(link.watchName == nil ? Color.secondary : Color.green)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(link.watchName ?? "Chưa có đồng hồ").font(.headline)
-                    Text(link.setupProblem ?? link.statusText)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+        HStack(spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(color)
+                .frame(width: 34, height: 34)
+                .background(color.opacity(0.14), in: Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).foregroundStyle(.primary).lineLimit(1)
+                if !detail.isEmpty {
+                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            Text("GoVia gửi lộ trình qua app Huawei Health. Đồng hồ cần được ghép với Huawei Health và đã cài GoVia.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-            if link.setupProblem == nil {
-                Button {
-                    Task { await link.connect() }
-                } label: {
-                    Label(link.watchName == nil ? "Kết nối" : "Kiểm tra lại", systemImage: "arrow.triangle.2.circlepath")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(link.isBusy)
-            }
+            Spacer(minLength: 0)
         }
-        .padding(20)
-        .frame(maxHeight: .infinity, alignment: .top)
+        .padding(.vertical, 10)
+        .padding(.horizontal, 14)
+        .contentShape(Rectangle())
     }
 }
 
-/// "Tìm kiếm gần đây": shown when the search box is focused and empty.
+/// Xe máy / Ô tô as two round icon toggles.
+struct ModePicker: View {
+    @Binding var mode: TravelMode
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(TravelMode.allCases) { item in
+                Button {
+                    mode = item
+                } label: {
+                    Image(systemName: item.symbol)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(mode == item ? Color.white : Color.secondary)
+                        .frame(width: 38, height: 34)
+                        .background(mode == item ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color.clear), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.label)
+                .accessibilityAddTraits(mode == item ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(Color.primary.opacity(0.07), in: Capsule())
+        .animation(.easeOut(duration: 0.15), value: mode)
+    }
+}
+
+/// "Recent searches": shown when the search box is focused and empty.
 struct RecentList: View {
     @ObservedObject var recents: RecentPlaces
     var onPick: (Place) -> Void
@@ -431,46 +584,37 @@ struct RecentList: View {
     private var list: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Tìm kiếm gần đây").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                Text("Gần đây").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
                 Button("Xoá hết") { recents.clearAll() }
                     .font(.footnote)
             }
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
             .padding(.bottom, 4)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(recents.items) { item in
-                        HStack(spacing: 12) {
+                        HStack(spacing: 0) {
                             Button {
                                 onPick(item.place)
                             } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "clock.arrow.circlepath")
-                                        .font(.title3)
-                                        .foregroundStyle(.secondary)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(item.name).foregroundStyle(.primary).lineLimit(1)
-                                        if !item.detail.isEmpty {
-                                            Text(item.detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                        }
-                                    }
-                                    Spacer(minLength: 0)
-                                }
-                                .contentShape(Rectangle())
+                                PlaceRow(symbol: "clock.arrow.circlepath", color: .secondary,
+                                         title: item.name, detail: item.detail)
                             }
                             .buttonStyle(.plain)
                             Button {
                                 recents.remove(item)
                             } label: {
                                 Image(systemName: "xmark").font(.caption).foregroundStyle(.secondary)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 20)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Xoá \(item.name)")
                         }
-                        .padding(.vertical, 10)
-                        .padding(.horizontal, 12)
-                        Divider().padding(.leading, 48)
+                        Divider().padding(.leading, 60)
                     }
                 }
             }
@@ -478,6 +622,56 @@ struct RecentList: View {
             .frame(height: min(CGFloat(recents.items.count) * 62, 300))
             .scrollDismissesKeyboard(.immediately)
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+        .floatingCard(radius: 20)
+    }
+}
+
+/// Start or stop turn-by-turn by iPhone notifications.
+struct PhoneGuidanceButton: View {
+    @ObservedObject var guidance: PhoneGuidance
+    var canStart: Bool
+    var start: () -> Void
+
+    var body: some View {
+        if guidance.isActive {
+            Button {
+                guidance.stop()
+            } label: {
+                Label("Dừng", systemImage: "stop.fill")
+            }
+            .buttonStyle(SoftButtonStyle(tint: .red))
+        } else {
+            Button(action: start) {
+                Label("Báo rẽ", systemImage: "bell.badge.fill")
+            }
+            .buttonStyle(SoftButtonStyle())
+            .disabled(!canStart)
+        }
+    }
+}
+
+/// The current instruction while notification guidance runs.
+struct PhoneGuidanceStatus: View {
+    @ObservedObject var guidance: PhoneGuidance
+
+    var body: some View {
+        if guidance.isActive {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 10) {
+                    IconTile(symbol: "arrow.turn.up.right")
+                    Text(guidance.statusLine)
+                        .font(.system(.subheadline, design: .rounded).weight(.semibold))
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                }
+                if guidance.notificationsDenied {
+                    Text("Chưa cho phép thông báo nên đồng hồ sẽ không rung. Bật trong Cài đặt > GoVia > Thông báo.")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            }
+            .padding(12)
+            .background(Theme.teal.opacity(0.12), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
     }
 }

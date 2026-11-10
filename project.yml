@@ -29,7 +29,9 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-        NSLocationWhenInUseUsageDescription: "GoVia dùng vị trí của bạn để tìm đường và chỉ đường trên đồng hồ."
+        NSLocationWhenInUseUsageDescription: "GoVia dùng vị trí của bạn để tìm đường và báo chỗ rẽ, kể cả khi khoá màn hình trong lúc chỉ đường."
+        UIBackgroundModes:
+          - location
         NSBluetoothAlwaysUsageDescription: "GoVia dùng Bluetooth để gửi lộ trình sang đồng hồ Huawei."
         LSApplicationQueriesSchemes:
           - huaweischeme
