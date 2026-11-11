@@ -63,8 +63,13 @@ final class WatchProtocolTests: XCTestCase {
                                     points: (0..<25).map { coord(Double(i) * 150 + Double($0) * 30, y + Double($0 % 3) * 8) }))
         }
         // Roads lying on the route with speed limits: 50 km/h for the first 2 km, 60 km/h after.
-        f.roads.append(RoadLine(cls: 3, name: nil, points: (0..<88).map { coord(Double($0) * 23, $0 % 2 == 0 ? 0 : 35) }, maxspeed: 50))
-        f.roads.append(RoadLine(cls: 3, name: nil, points: (87..<150).map { coord(Double($0) * 23, ($0 % 2 == 0 ? 0 : 35) + Double($0 / 50) * 120) }, maxspeed: 60))
+        func routePoint(_ i: Int) -> CLLocationCoordinate2D {
+            let zig: Double = i % 2 == 0 ? 0 : 35
+            let step: Double = Double(i / 50) * 120
+            return coord(Double(i) * 23, zig + step)
+        }
+        f.roads.append(RoadLine(cls: 3, name: nil, points: (0..<88).map(routePoint), maxspeed: 50))
+        f.roads.append(RoadLine(cls: 3, name: nil, points: (87..<150).map(routePoint), maxspeed: 60))
         f.green.append(WaterArea(points: (0..<40).map { k in
             let a = Double(k) / 40 * 2 * .pi
             return coord(600 + 120 * cos(a), -200 + 80 * sin(a))
