@@ -6,6 +6,8 @@ struct RoadLine {
     var cls: Int
     var name: String?
     var points: [CLLocationCoordinate2D]
+    /// Speed limit in km/h from the OSM `maxspeed` tag, when it is a plain number.
+    var maxspeed: Int? = nil
     var major: Bool { cls >= 2 }
 }
 
@@ -14,9 +16,20 @@ struct WaterArea {
     var points: [CLLocationCoordinate2D]
 }
 
+/// A named point drawn as a small label: an area name (phường, khu) or a landmark.
+struct MapPlace {
+    /// "a" area, "h" hospital, "f" fuel, "s" school, "m" market, "p" park, "l" landmark.
+    var kind: String
+    var name: String
+    var location: CLLocationCoordinate2D
+}
+
 struct MapFeatures {
     var roads: [RoadLine] = []
     var water: [WaterArea] = []
+    /// Parks, grass and woods (closed rings).
+    var green: [WaterArea] = []
+    var places: [MapPlace] = []
 }
 
 /// Fetches the roads around a route from OpenStreetMap (Overpass API), so the watch can draw
@@ -47,6 +60,12 @@ struct RoadsService {
           way["natural"="water"](around:250,\(line));
           way["waterway"="riverbank"](around:250,\(line));
           relation["natural"="water"](around:250,\(line));
+          way["leisure"~"^(park|garden|pitch)$"](around:200,\(line));
+          way["landuse"~"^(grass|forest|recreation_ground|village_green|meadow)$"](around:200,\(line));
+          way["natural"="wood"](around:200,\(line));
+          node["place"~"^(suburb|quarter|neighbourhood)$"]["name"](around:700,\(line));
+          nwr["amenity"~"^(hospital|fuel|school|university|marketplace)$"]["name"](around:150,\(line));
+          nwr["tourism"~"^(attraction|museum)$"]["name"](around:150,\(line));
         );
         out geom;
         """
@@ -65,20 +84,61 @@ struct RoadsService {
         return try Self.parse(data)
     }
 
+    /// "50" → 50, "50 mph" → 80; "VN:urban", "none", "signals"... → nil.
+    static func parseMaxspeed(_ raw: String?) -> Int? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespaces), !raw.isEmpty else { return nil }
+        let first = raw.split(separator: ";").first.map(String.init) ?? raw
+        let digits = first.prefix { $0.isNumber }
+        guard let value = Int(digits), value >= 5, value <= 150 else { return nil }
+        if first.lowercased().contains("mph") { return Int((Double(value) * 1.609).rounded()) }
+        return value
+    }
+
+    static func placeKind(_ tags: [String: String]) -> String? {
+        if tags["place"] != nil { return "a" }
+        switch tags["amenity"] {
+        case "hospital": return "h"
+        case "fuel": return "f"
+        case "school", "university": return "s"
+        case "marketplace": return "m"
+        default: break
+        }
+        if tags["tourism"] != nil { return "l" }
+        return nil
+    }
+
+    static func isGreen(_ tags: [String: String]) -> Bool {
+        tags["leisure"] != nil || tags["landuse"] != nil || tags["natural"] == "wood"
+    }
+
     static func parse(_ data: Data) throws -> MapFeatures {
         let response = try JSONDecoder().decode(OverpassResponse.self, from: data)
         var result = MapFeatures()
         for element in response.elements {
             let tags = element.tags ?? [:]
+            // Named points (and the centre of named areas such as hospitals and markets).
+            if let kind = placeKind(tags), let name = tags["name"], !name.isEmpty {
+                let point = element.lat.flatMap { lat in element.lon.map { CLLocationCoordinate2D(latitude: lat, longitude: $0) } }
+                    ?? element.centre
+                if let point { result.places.append(MapPlace(kind: kind, name: name, location: point)) }
+                if element.type == "node" { continue }
+            }
             if let highway = tags["highway"], element.type == "way" {
                 guard let geometry = element.geometry, geometry.count >= 2 else { continue }
                 result.roads.append(RoadLine(cls: roadClass(highway),
                                              name: tags["name"],
-                                             points: geometry.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }))
-            } else if element.type == "way" {
+                                             points: geometry.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) },
+                                             maxspeed: parseMaxspeed(tags["maxspeed"])))
+            } else if element.type == "way", isGreen(tags) {
+                guard let geometry = element.geometry, geometry.count >= 4 else { continue }
+                result.green.append(WaterArea(points: geometry.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }))
+                if tags["leisure"] == "park", let name = tags["name"], !name.isEmpty, let c = element.centre {
+                    result.places.append(MapPlace(kind: "p", name: name, location: c))
+                }
+            } else if element.type == "way", tags["natural"] == "water" || tags["waterway"] == "riverbank" {
                 guard let geometry = element.geometry, geometry.count >= 4 else { continue }
                 result.water.append(WaterArea(points: geometry.map { CLLocationCoordinate2D(latitude: $0.lat, longitude: $0.lon) }))
-            } else if element.type == "relation" {
+            } else if element.type == "relation", tags["natural"] == "water" {
                 // Multipolygon: join the outer member ways into closed rings.
                 let outers = (element.members ?? []).filter { $0.role != "inner" }.compactMap { member -> [CLLocationCoordinate2D]? in
                     guard let g = member.geometry, g.count >= 2 else { return nil }
@@ -138,6 +198,22 @@ private struct OverpassResponse: Decodable {
         let tags: [String: String]?
         let geometry: [Point]?
         let members: [Member]?
+        let lat: Double?
+        let lon: Double?
+        let bounds: Bounds?
+
+        /// Middle of the bounding box `out geom` gives for ways and relations.
+        var centre: CLLocationCoordinate2D? {
+            guard let b = bounds else { return nil }
+            return CLLocationCoordinate2D(latitude: (b.minlat + b.maxlat) / 2, longitude: (b.minlon + b.maxlon) / 2)
+        }
+    }
+
+    struct Bounds: Decodable {
+        let minlat: Double
+        let minlon: Double
+        let maxlat: Double
+        let maxlon: Double
     }
 
     struct Member: Decodable {

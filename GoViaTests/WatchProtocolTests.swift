@@ -62,6 +62,17 @@ final class WatchProtocolTests: XCTestCase {
             f.roads.append(RoadLine(cls: i % 4, name: i % 3 == 0 ? "Đường Trần Hưng Đạo \(i)" : (i % 3 == 1 ? "Kiệt 152 Lý Tự Trọng" : nil),
                                     points: (0..<25).map { coord(Double(i) * 150 + Double($0) * 30, y + Double($0 % 3) * 8) }))
         }
+        // Roads lying on the route with speed limits: 50 km/h for the first 2 km, 60 km/h after.
+        f.roads.append(RoadLine(cls: 3, name: nil, points: (0..<88).map { coord(Double($0) * 23, $0 % 2 == 0 ? 0 : 35) }, maxspeed: 50))
+        f.roads.append(RoadLine(cls: 3, name: nil, points: (87..<150).map { coord(Double($0) * 23, ($0 % 2 == 0 ? 0 : 35) + Double($0 / 50) * 120) }, maxspeed: 60))
+        f.green.append(WaterArea(points: (0..<40).map { k in
+            let a = Double(k) / 40 * 2 * .pi
+            return coord(600 + 120 * cos(a), -200 + 80 * sin(a))
+        }))
+        for k in 0..<30 {
+            f.places.append(MapPlace(kind: k % 2 == 0 ? "a" : "h", name: "Phường \"Hàng\" Bạc \(k)", location: coord(Double(k) * 300, 150)))
+        }
+        f.places.append(MapPlace(kind: "a", name: "Quá xa", location: coord(0, 5000)))
         f.water.append(WaterArea(points: (0..<200).map { k in
             let a = Double(k) / 200 * 2 * .pi
             return coord(2000 + 300 * cos(a), 300 + 180 * sin(a))
@@ -88,7 +99,8 @@ final class WatchProtocolTests: XCTestCase {
         var routePoints: [[Int]] = []
         var turnCount = 0
         var startN = -1
-        var roadsDecoded = 0, namesDecoded = 0, waterDecoded = 0
+        var roadsDecoded = 0, namesDecoded = 0, waterDecoded = 0, greenDecoded = 0, placesDecoded = 0
+        var speeds: [[Int]] = []
         for (i, text) in messages.enumerated() {
             print("GOVIA_MSG " + text)
             XCTAssertLessThanOrEqual(text.utf8.count, WatchPacker.maxMessageBytes, "message \(i) too big")
@@ -131,7 +143,19 @@ final class WatchProtocolTests: XCTestCase {
                     XCTAssert(pts.count >= 4 && pts.count % 2 == 0)
                     namesDecoded += 1
                 }
-            case "water":
+            case "spd":
+                XCTAssertEqual(obj["id"] as? Int, 7)
+                speeds += try XCTUnwrap(obj["d"] as? [[Int]])
+            case "places":
+                XCTAssertEqual(obj["id"] as? Int, 7)
+                for entry in try XCTUnwrap(obj["d"] as? [[Any]]) {
+                    XCTAssertEqual(entry.count, 4)
+                    XCTAssertNotNil(entry[0] as? String); XCTAssertNotNil(entry[1] as? Int)
+                    XCTAssertNotNil(entry[2] as? Int); XCTAssertNotNil(entry[3] as? String)
+                    placesDecoded += 1
+                }
+            case "water", "green":
+                if t == "green" { greenDecoded += 1 }
                 XCTAssertEqual(obj["id"] as? Int, 7)
                 let ints = try decodeInts(try XCTUnwrap(obj["z"] as? String))
                 var k = 0
@@ -139,7 +163,7 @@ final class WatchProtocolTests: XCTestCase {
                     let count = ints[k]
                     XCTAssertGreaterThanOrEqual(count, 3)
                     k += 1 + count * 2
-                    waterDecoded += 1
+                    if t == "water" { waterDecoded += 1 }
                 }
                 XCTAssertEqual(k, ints.count)
             case "end":
@@ -154,7 +178,8 @@ final class WatchProtocolTests: XCTestCase {
         let endIndex = try XCTUnwrap(kinds.firstIndex(of: "end"))
         XCTAssertEqual(startN, endIndex - 1, "start.n must count turns + route messages")
         XCTAssert(kinds[1..<endIndex].allSatisfy { $0 == "turns" || $0 == "route" })
-        XCTAssert(kinds[(endIndex + 1)...].allSatisfy { ["roads", "names", "water"].contains($0) })
+        XCTAssert(kinds[(endIndex + 1)...].allSatisfy { ["spd", "roads", "names", "water", "green", "places"].contains($0) })
+        XCTAssertEqual(kinds[endIndex + 1], "spd", "speed limits come right after the route")
 
         XCTAssertEqual(routePoints, packed.route, "route must decode to exactly what was packed")
         XCTAssertEqual(turnCount, packed.turns.count)
@@ -163,7 +188,44 @@ final class WatchProtocolTests: XCTestCase {
         XCTAssertEqual(namesDecoded, packed.names.count)
         XCTAssertEqual(waterDecoded, packed.water.count)
         XCTAssertGreaterThan(waterDecoded, 0)
+        XCTAssertEqual(greenDecoded, 1)
+        XCTAssertEqual(placesDecoded, WatchPacker.maxPlaces)
+        XCTAssertLessThanOrEqual(packed.places.filter { $0.kind == "a" }.count, WatchPacker.maxAreas)
+        XCTAssertFalse(packed.places.contains { $0.name == "Quá xa" })
+        XCTAssertEqual(speeds, packed.speeds)
+        XCTAssertEqual(speeds.first, [0, 50])
+        XCTAssertEqual(speeds.map { $0[1] }.prefix(3), [50, 60, 0])
         print("GOVIA_SUMMARY messages=\(messages.count) bytes=\(messages.reduce(0) { $0 + $1.utf8.count }) route=\(routePoints.count) turns=\(turnCount) roads=\(roadsDecoded) names=\(namesDecoded) water=\(waterDecoded)")
+    }
+
+    func testMaxspeedParsing() {
+        XCTAssertEqual(RoadsService.parseMaxspeed("50"), 50)
+        XCTAssertEqual(RoadsService.parseMaxspeed(" 60 "), 60)
+        XCTAssertEqual(RoadsService.parseMaxspeed("30 mph"), 48)
+        XCTAssertEqual(RoadsService.parseMaxspeed("40;50"), 40)
+        XCTAssertNil(RoadsService.parseMaxspeed("VN:urban"))
+        XCTAssertNil(RoadsService.parseMaxspeed("none"))
+        XCTAssertNil(RoadsService.parseMaxspeed(nil))
+    }
+
+    func testOverpassParsing() throws {
+        let json = """
+        {"elements":[
+          {"type":"way","tags":{"highway":"primary","name":"Trần Phú","maxspeed":"50"},"geometry":[{"lat":21.0,"lon":105.8},{"lat":21.001,"lon":105.8}]},
+          {"type":"way","tags":{"leisure":"park","name":"Công viên Thống Nhất"},"bounds":{"minlat":21.0,"minlon":105.8,"maxlat":21.002,"maxlon":105.802},
+           "geometry":[{"lat":21.0,"lon":105.8},{"lat":21.002,"lon":105.8},{"lat":21.002,"lon":105.802},{"lat":21.0,"lon":105.8}]},
+          {"type":"node","lat":21.01,"lon":105.81,"tags":{"place":"quarter","name":"Phường Hàng Bạc"}},
+          {"type":"way","tags":{"amenity":"hospital","name":"Bệnh viện Việt Đức"},"bounds":{"minlat":21.0,"minlon":105.8,"maxlat":21.002,"maxlon":105.802},
+           "geometry":[{"lat":21.0,"lon":105.8},{"lat":21.002,"lon":105.8},{"lat":21.002,"lon":105.802},{"lat":21.0,"lon":105.8}]},
+          {"type":"way","tags":{"natural":"water"},"geometry":[{"lat":21.0,"lon":105.8},{"lat":21.002,"lon":105.8},{"lat":21.002,"lon":105.802},{"lat":21.0,"lon":105.8}]}
+        ]}
+        """
+        let f = try RoadsService.parse(Data(json.utf8))
+        XCTAssertEqual(f.roads.count, 1)
+        XCTAssertEqual(f.roads.first?.maxspeed, 50)
+        XCTAssertEqual(f.green.count, 1)
+        XCTAssertEqual(f.water.count, 1)
+        XCTAssertEqual(Set(f.places.map { $0.kind }), ["p", "a", "h"])
     }
 
     func testRouteWithoutMapDetail() throws {

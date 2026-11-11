@@ -28,6 +28,8 @@ final class NavModel: ObservableObject {
     private let roadsService = RoadsService()
     let watchLink = HuaweiWatchLink()
     let recents = RecentPlaces()
+    /// Watch app settings, edited on the phone and sent with every route.
+    let watchSettings = WatchSettings()
     /// Turn-by-turn as iPhone notifications (mirrored to any Huawei watch by Huawei Health).
     let guidance = PhoneGuidance()
     private let preview = PreviewWatchLink()
@@ -226,7 +228,8 @@ final class NavModel: ObservableObject {
         guard let watchRoute else { return }
         routeCounter += 1
         let routeId = routeCounter
-        let messages = WatchPacker.messages(for: watchRoute, routeId: routeId)
+        // Settings go first so the watch applies the theme and zoom before drawing the route.
+        let messages = [watchSettings.message] + WatchPacker.messages(for: watchRoute, routeId: routeId)
         let bytes = messages.reduce(0) { $0 + $1.utf8.count }
         isSending = true
         let useWatch = watchLink.canUse
@@ -236,6 +239,7 @@ final class NavModel: ObservableObject {
             do {
                 if useWatch {
                     let report = try await watchLink.send(messages)
+                    if report.sent > 0 { watchSettings.markSynced() }
                     let missing = report.extrasFailed == 0 ? "" : " (thiếu \(report.extrasFailed) gói chi tiết bản đồ)"
                     if lastAckedId == routeId {
                         sendStatus = "Đồng hồ đã nhận đủ lộ trình" + missing + "."

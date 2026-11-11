@@ -23,6 +23,7 @@ struct SettingsScreen: View {
         NavigationStack {
             List {
                 watchSection
+                WatchSettingsSection(settings: nav.watchSettings, nav: nav)
                 navigationSection
                 permissionsSection
                 aboutSection
@@ -190,5 +191,61 @@ struct SettingsScreen: View {
             let status = settings.authorizationStatus
             DispatchQueue.main.async { notificationStatus = status }
         }
+    }
+}
+
+/// The watch app's own settings, edited here and sent to the watch.
+struct WatchSettingsSection: View {
+    @ObservedObject var settings: WatchSettings
+    @ObservedObject var nav: NavModel
+
+    var body: some View {
+        Section {
+            HStack(spacing: 12) {
+                IconTile(symbol: "circle.lefthalf.filled")
+                Text("Bản đồ")
+                Spacer()
+                Picker("Bản đồ", selection: $settings.theme) {
+                    ForEach(WatchSettings.MapTheme.allCases) { Text($0.label).tag($0) }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 120)
+            }
+            HStack(spacing: 12) {
+                IconTile(symbol: "plus.magnifyingglass")
+                Text("Thu phóng")
+                Spacer()
+                Picker("Thu phóng", selection: $settings.zoom) {
+                    ForEach(WatchSettings.Zoom.allCases) { Text($0.label).tag($0) }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 160)
+            }
+            Toggle(isOn: $settings.autoStart) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "play.fill")
+                    Text("Tự bắt đầu khi nhận lộ trình")
+                }
+            }
+            Toggle(isOn: $settings.vibrate) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "iphone.radiowaves.left.and.right")
+                    Text("Rung trước chỗ rẽ")
+                }
+            }
+            Toggle(isOn: $settings.keepScreenOn) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "sun.max.fill")
+                    Text("Giữ màn hình sáng khi chỉ đường")
+                }
+            }
+        } header: {
+            Text("Trên đồng hồ")
+        } footer: {
+            Text("Được gửi sang đồng hồ cùng lộ trình khi bạn bấm \"Gửi lên đồng hồ\". Bản đồ sáng tốn pin hơn bản đồ tối.")
+        }
+        .tint(Theme.teal)
     }
 }

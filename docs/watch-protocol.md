@@ -57,5 +57,23 @@ roads as they come in. The watch still accepts v1.
 ## Map detail (sent after `end`, all optional)
 
 - In `roads.z`, the road class is 0..3: 0 = service or minor, 1 = residential, unclassified or living_street, 2 = secondary or tertiary, 3 = primary, trunk or motorway. Each class includes its `_link` roads.
-- `{"t":"names","id":N,"k":0,"d":[["Trần Phú",cls,"<z>"],...]}` holds street names drawn along their road. `z` is a stretch of that road about 220 m long, 2 to 8 points, written as `enc(dx) enc(dy)` from (0,0), so the first point is absolute. Stretches are spaced about every 260 m, and two with the same name are at least 200 m apart. Smaller (`kiệt`/`hẻm`) roads with names are included. There are at most 30 per route, bigger roads first.
+- `{"t":"names","id":N,"k":0,"d":[["Trần Phú",cls,"<z>"],...]}` holds street names drawn along their road. `z` is a stretch of that road about 160 m long, 2 to 8 points, written as `enc(dx) enc(dy)` from (0,0), so the first point is absolute. Stretches are spaced about every 180 m, and two with the same name are at least 140 m apart. Smaller (`kiệt`/`hẻm`) roads with names are included. There are at most 60 per route, bigger roads first.
 - `{"t":"water","id":N,"k":0,"z":"..."}` gives river and lake rings. Each ring is `enc(count)` followed by count × `enc(dx) enc(dy)`. The running position carries over between rings within a message, as for roads. Rings are closed implicitly, clipped to the route's box plus 400 m, simplified from 10 m, at most 140 points each, and at most 600 points in total.
+
+- `{"t":"spd","id":N,"k":0,"d":[[0,50],[820,60],[2400,0]]}` lists speed limits along the route as `[metres, km/h]`. Metres are measured along the `route` polyline from its first point. A value holds until the next entry, and 0 means unknown (show no sign). Only changes are listed. Limits come from the OSM `maxspeed` tag of the road under the route, sampled every 20 m; a new value must hold for 40 m. These messages are sent right after `end`, before roads.
+- `{"t":"green","id":N,"k":0,"z":"..."}` gives parks, grass and woods, in the same format as `water`. They are clipped to the route's box plus 250 m, with at most 500 points in total. Draw them under the roads.
+- `{"t":"places","id":N,"k":0,"d":[["a",x,y,"Hàng Bạc"],...]}` gives at most 8 small labels (at most 3 of them areas), nearest to the route first. The kind is `a` area (phường, khu), `h` hospital, `f` fuel, `s` school, `m` market, `p` park, `l` landmark. Areas are taken within 600 m of the route and the rest within 200 m. Names are at most 24 characters.
+
+The watch ignores any type it does not know, so older watch builds keep working.
+
+## Watch settings (`cfg`)
+
+`{"t":"cfg","as":1,"vb":1,"ks":1,"zm":0,"th":"dark"}` carries the watch app's settings, which are edited on the iPhone:
+
+- `as`: start navigating automatically when a route arrives (1/0).
+- `vb`: vibrate before turns (1/0).
+- `ks`: keep the screen on while navigating (1/0).
+- `zm`: map zoom, 0 = near, 1 = medium, 2 = far.
+- `th`: map theme, `dark` or `light`.
+
+The phone sends it as the first message of every route, before `start`. The watch stores the values and applies them right away. Watches that do not know `cfg` ignore it.

@@ -16,11 +16,18 @@ struct WatchRoute {
         var major: Bool { cls >= 2 }
     }
 
-    /// A street name drawn along a stretch of its road (about 220 m), so it can follow curves.
+    /// A street name drawn along a stretch of its road (about 160 m), so it can follow curves.
     struct Label {
         var name: String
         var cls: Int
         var path: [[Int]]
+    }
+
+    struct Place {
+        var kind: String
+        var name: String
+        var x: Int
+        var y: Int
     }
 
     var origin: CLLocationCoordinate2D
@@ -32,6 +39,12 @@ struct WatchRoute {
     var names: [Label] = []
     /// River and lake outlines, clipped to the area around the route.
     var water: [[[Int]]] = []
+    /// Parks, grass and woods, same format as water.
+    var green: [[[Int]]] = []
+    /// Area names and landmarks: kind ("a" area, "h" hospital, "f" fuel, "s" school, "m" market, "p" park, "l" landmark).
+    var places: [Place] = []
+    /// Speed limits along the route: [metres from the start of `route`, km/h], 0 = unknown. Only changes are listed.
+    var speeds: [[Int]] = []
     var destinationName = ""
     /// Travel mode for the watch ETA: "moto" or "car".
     var mode = "moto"
@@ -45,7 +58,11 @@ enum WatchPacker {
     /// Budget for road coordinates sent to the watch (the lite JS heap is small).
     static let maxRoadPoints = 2500
     static let maxWaterPoints = 600
-    static let maxLabels = 30
+    static let maxGreenPoints = 500
+    static let maxLabels = 60
+    static let maxPlaces = 8
+    /// Area names (phường, khu) are only a hint; street names matter more.
+    static let maxAreas = 3
 
     // MARK: Projection
 
@@ -111,11 +128,98 @@ enum WatchPacker {
                           turns: turns,
                           roads: watchRoads,
                           names: labels(for: ordered, origin: origin, route: simple),
-                          water: water(features.water, origin: origin, around: simple))
+                          water: water(features.water, origin: origin, around: simple),
+                          green: water(features.green, origin: origin, around: simple, margin: 250, maxPoints: maxGreenPoints),
+                          places: places(features.places, origin: origin, route: simple),
+                          speeds: speedLimits(along: simple, roads: roads, origin: origin))
     }
 
-    /// Street-name stretches: every ~260 m along each named road, a ~220 m piece of its line
-    /// (at least 200 m from another label with the same name). Bigger roads win when over budget.
+    // MARK: Speed limits
+
+    /// Walks the route every 20 m and takes the limit of the nearest parallel road (within 12 m)
+    /// that has one. A new value must hold for two samples in a row, so crossings do not flicker.
+    static func speedLimits(along route: [(Double, Double)], roads: [RoadLine], origin: CLLocationCoordinate2D) -> [[Int]] {
+        let limited = roads.compactMap { road -> ([(Double, Double)], Int)? in
+            guard let limit = road.maxspeed, road.points.count >= 2 else { return nil }
+            return (road.points.map { project($0, origin: origin) }, limit)
+        }
+        guard route.count >= 2, !limited.isEmpty else { return [] }
+
+        var samples: [(Double, Int)] = []   // (metres along, km/h or 0)
+        var along = 0.0
+        for i in 1..<route.count {
+            let a = route[i - 1], b = route[i]
+            let len = hypot(b.0 - a.0, b.1 - a.1)
+            guard len > 0.5 else { continue }
+            let ux = (b.0 - a.0) / len, uy = (b.1 - a.1) / len
+            var d = 0.0
+            while d < len {
+                let p = (a.0 + ux * d, a.1 + uy * d)
+                var best = 12.0
+                var value = 0
+                for (pts, limit) in limited {
+                    for j in 1..<pts.count {
+                        let dist = segmentDistance(p, pts[j - 1], pts[j])
+                        guard dist < best else { continue }
+                        let sx = pts[j].0 - pts[j - 1].0, sy = pts[j].1 - pts[j - 1].1
+                        let sl = hypot(sx, sy)
+                        guard sl > 0.5, abs((sx * ux + sy * uy) / sl) > 0.8 else { continue }
+                        best = dist
+                        value = limit
+                    }
+                }
+                samples.append((along + d, value))
+                d += 20
+            }
+            along += len
+        }
+
+        var out: [[Int]] = []
+        var current = -1
+        for k in samples.indices {
+            let v = samples[k].1
+            guard v != current else { continue }
+            let holds = k + 1 >= samples.count || samples[k + 1].1 == v
+            guard holds || current == -1 else { continue }
+            current = v
+            out.append([Int(samples[k].0.rounded()), v])
+        }
+        if out.count == 1 && out[0][1] == 0 { return [] }
+        return out
+    }
+
+    // MARK: Places
+
+    /// Places within 600 m (areas) or 200 m (landmarks) of the route, nearest first, one per name.
+    static func places(_ all: [MapPlace], origin: CLLocationCoordinate2D, route: [(Double, Double)]) -> [WatchRoute.Place] {
+        guard !route.isEmpty else { return [] }
+        var seen = Set<String>()
+        var scored: [(WatchRoute.Place, Double)] = []
+        for place in all {
+            let name = String(place.name.prefix(24))
+            guard !name.isEmpty, seen.insert(place.kind + name).inserted else { continue }
+            let p = project(place.location, origin: origin)
+            var best = hypot(p.0 - route[0].0, p.1 - route[0].1)
+            for i in 1..<route.count { best = min(best, segmentDistance(p, route[i - 1], route[i])) }
+            guard best <= (place.kind == "a" ? 600 : 200) else { continue }
+            // Areas give the most orientation, so they get a 150 m head start.
+            scored.append((WatchRoute.Place(kind: place.kind, name: name, x: Int(p.0.rounded()), y: Int(p.1.rounded())),
+                           best - (place.kind == "a" ? 150 : 0)))
+        }
+        var areas = 0
+        var out: [WatchRoute.Place] = []
+        for (place, _) in scored.sorted(by: { $0.1 < $1.1 }) where out.count < maxPlaces {
+            if place.kind == "a" {
+                guard areas < maxAreas else { continue }
+                areas += 1
+            }
+            out.append(place)
+        }
+        return out
+    }
+
+    /// Street-name stretches: every ~180 m along each named road, a ~160 m piece of its line
+    /// (at least 140 m from another label with the same name). Bigger roads win when over budget.
     static func labels(for roads: [RoadLine], origin: CLLocationCoordinate2D, route: [(Double, Double)]) -> [WatchRoute.Label] {
         var out: [WatchRoute.Label] = []
         var centres: [(String, Double, Double)] = []
@@ -128,15 +232,15 @@ enum WatchPacker {
                 cumulative.append(cumulative[i - 1] + hypot(pts[i].0 - pts[i - 1].0, pts[i].1 - pts[i - 1].1))
             }
             let total = cumulative.last ?? 0
-            guard total >= 60 else { continue }
-            let window = min(220.0, total)
-            var start = max(0, (total.truncatingRemainder(dividingBy: 260) - window) / 2)
+            guard total >= 35 else { continue }
+            let window = min(160.0, total)
+            var start = max(0, (total.truncatingRemainder(dividingBy: 180) - window) / 2)
             while start + window <= total + 0.1 {
                 let piece = slice(pts, cumulative, from: start, to: start + window)
-                start += 260
+                start += 180
                 guard piece.count >= 2 else { continue }
                 let mid = piece[piece.count / 2]
-                if centres.contains(where: { $0.0 == name && hypot($0.1 - mid.0, $0.2 - mid.1) < 200 }) { continue }
+                if centres.contains(where: { $0.0 == name && hypot($0.1 - mid.0, $0.2 - mid.1) < 140 }) { continue }
                 centres.append((name, mid.0, mid.1))
                 var idx = simplifyIndices(piece, tolerance: 4)
                 if idx.count > 8 { idx = simplifyIndices(piece, tolerance: 10) }
@@ -176,13 +280,13 @@ enum WatchPacker {
     }
 
     /// Water rings clipped to the route's bounding box (+400 m) and simplified at 10 m (more if a ring is too big).
-    static func water(_ areas: [WaterArea], origin: CLLocationCoordinate2D, around route: [(Double, Double)]) -> [[[Int]]] {
+    static func water(_ areas: [WaterArea], origin: CLLocationCoordinate2D, around route: [(Double, Double)],
+                      margin: Double = 400, maxPoints: Int = maxWaterPoints) -> [[[Int]]] {
         guard !route.isEmpty else { return [] }
-        let margin = 400.0
         let minX = route.map { $0.0 }.min()! - margin, maxX = route.map { $0.0 }.max()! + margin
         let minY = route.map { $0.1 }.min()! - margin, maxY = route.map { $0.1 }.max()! + margin
         var out: [[[Int]]] = []
-        var budget = maxWaterPoints
+        var budget = maxPoints
         for area in areas {
             var ring = area.points.map { project($0, origin: origin) }
             if let f = ring.first, let l = ring.last, f == l { ring.removeLast() }
@@ -305,14 +409,23 @@ enum WatchPacker {
             return "[\(json(label.name)),\(label.cls),\"\(z)\"]"
         }, routeId: routeId)
         let waterMessages = encodeWater(route.water, routeId: routeId)
+        let greenMessages = encodeWater(route.green, routeId: routeId, kind: "green")
+        let speedMessages = chunk(kind: "spd", key: "d", items: route.speeds.map { "[\($0[0]),\($0[1])]" }, routeId: routeId)
+        let placeMessages = chunk(kind: "places", key: "d", items: route.places.map { place in
+            "[\(json(place.kind)),\(place.x),\(place.y),\(json(place.name))]"
+        }, routeId: routeId)
         let end: String = "{\"t\":\"end\",\"id\":\(routeId)}"
         var all: [String] = [header]
         all.append(contentsOf: turnMessages)
         all.append(contentsOf: routeMessages)
         all.append(end)
+        // Speed limits first: they matter while driving; the rest only adds map detail.
+        all.append(contentsOf: speedMessages)
         all.append(contentsOf: roadMessages)
         all.append(contentsOf: nameMessages)
         all.append(contentsOf: waterMessages)
+        all.append(contentsOf: greenMessages)
+        all.append(contentsOf: placeMessages)
         return all
     }
 
@@ -402,7 +515,7 @@ enum WatchPacker {
     }
 
     /// Water rings: enc(count) then count × (dx, dy); running position per message, as for roads.
-    static func encodeWater(_ rings: [[[Int]]], routeId: Int) -> [String] {
+    static func encodeWater(_ rings: [[[Int]]], routeId: Int, kind: String = "water") -> [String] {
         var messages: [String] = []
         var z = ""
         var prev = (0, 0)
@@ -417,7 +530,7 @@ enum WatchPacker {
         }
         func emit() {
             guard !z.isEmpty else { return }
-            messages.append("{\"t\":\"water\",\"id\":\(routeId),\"k\":\(messages.count),\"z\":\"\(z)\"}")
+            messages.append("{\"t\":\"\(kind)\",\"id\":\(routeId),\"k\":\(messages.count),\"z\":\"\(z)\"}")
             z = ""
             prev = (0, 0)
         }
