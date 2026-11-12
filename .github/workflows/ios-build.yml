@@ -6,7 +6,8 @@ on:
 
 jobs:
   build:
-    runs-on: macos-15
+    # macos-14 (Apple silicon) has more free capacity than macos-15; Xcode 16 is selected below.
+    runs-on: macos-14
     timeout-minutes: 30
     env:
       # Set these in GitHub > Settings > Secrets and variables > Actions once Huawei approves Wear Engine.
@@ -17,6 +18,13 @@ jobs:
         WE_WATCH_FINGERPRINT=${{ secrets.WE_WATCH_FINGERPRINT }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Use the newest Xcode 16
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)
+          echo "Using $XCODE"
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -48,7 +56,7 @@ jobs:
           xcodebuild test \
             -project GoVia.xcodeproj \
             -scheme GoVia \
-            -destination 'platform=iOS Simulator,name=iPhone 16' \
+            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
             -derivedDataPath build-test \
             CODE_SIGNING_ALLOWED=NO \
             $WE_SETTINGS | tee test.log | grep -E "error:|Test Case|GOVIA_SUMMARY|TEST (SUCCEEDED|FAILED)" || true
