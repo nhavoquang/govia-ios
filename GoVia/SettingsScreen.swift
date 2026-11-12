@@ -11,6 +11,7 @@ struct SettingsScreen: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
+    @AppStorage(L10n.key) private var appLanguage = "system"
 
     private var version: String {
         let info = Bundle.main.infoDictionary
@@ -23,6 +24,7 @@ struct SettingsScreen: View {
         NavigationStack {
             List {
                 watchSection
+                languageSection
                 WatchSettingsSection(settings: nav.watchSettings, nav: nav)
                 navigationSection
                 permissionsSection
@@ -69,6 +71,27 @@ struct SettingsScreen: View {
                 }
             }
             .padding(.vertical, 6)
+        }
+    }
+
+    private var languageSection: some View {
+        Section {
+            HStack(spacing: 12) {
+                IconTile(symbol: "globe")
+                Text(L("Ngôn ngữ", "Language"))
+                Spacer()
+                Picker(L("Ngôn ngữ", "Language"), selection: $appLanguage) {
+                    Text(L("Theo máy", "System")).tag("system")
+                    Text("Tiếng Việt").tag("vi")
+                    Text("English").tag("en")
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+                .onChange(of: appLanguage) { _ in nav.watchSettings.languageChanged() }
+            }
+        } footer: {
+            Text(L("Áp dụng cho app iPhone và cả app trên đồng hồ (gửi kèm lộ trình).",
+                   "Used by the iPhone app and the watch app (sent with the route)."))
         }
     }
 

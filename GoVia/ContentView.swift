@@ -10,6 +10,8 @@ struct ContentView: View {
     @State private var tab: AppTab = .map
     @State private var keyboardUp = false
     @AppStorage("defaultMode") private var defaultMode = TravelMode.moto.rawValue
+    /// Cài đặt > Ngôn ngữ. Changing it rebuilds the screens (the route and models are kept).
+    @AppStorage(L10n.key) private var appLanguage = "system"
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -30,6 +32,8 @@ struct ContentView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .id(appLanguage)
+        .environment(\.locale, Locale(identifier: L10n.code))
         .tint(Theme.teal)
         .animation(.easeInOut(duration: 0.2), value: keyboardUp)
         .animation(.easeInOut(duration: 0.18), value: tab)

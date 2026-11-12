@@ -52,13 +52,19 @@ final class WatchSettings: ObservableObject {
         defaults.set(true, forKey: "watch.needsSync")
     }
 
+    /// The app language changed: the watch gets it with the next route.
+    func languageChanged() {
+        needsSync = true
+        defaults.set(true, forKey: "watch.needsSync")
+    }
+
     func markSynced() {
         needsSync = false
         defaults.set(false, forKey: "watch.needsSync")
     }
 
-    /// {"t":"cfg","as":1,"vb":1,"ks":1,"zm":0,"th":"dark"}; see docs/watch-protocol.md.
+    /// {"t":"cfg","as":1,"vb":1,"ks":1,"zm":0,"th":"dark","lg":"vi"}; see docs/watch-protocol.md.
     var message: String {
-        "{\"t\":\"cfg\",\"as\":\(autoStart ? 1 : 0),\"vb\":\(vibrate ? 1 : 0),\"ks\":\(keepScreenOn ? 1 : 0),\"zm\":\(zoom.rawValue),\"th\":\"\(theme.rawValue)\"}"
+        "{\"t\":\"cfg\",\"as\":\(autoStart ? 1 : 0),\"vb\":\(vibrate ? 1 : 0),\"ks\":\(keepScreenOn ? 1 : 0),\"zm\":\(zoom.rawValue),\"th\":\"\(theme.rawValue)\",\"lg\":\"\(L10n.code)\"}"
     }
 }

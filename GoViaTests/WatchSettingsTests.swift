@@ -19,6 +19,10 @@ final class WatchSettingsTests: XCTestCase {
         XCTAssertEqual(object["as"] as? Int, 1)
         XCTAssertEqual(object["ks"] as? Int, 1)
         XCTAssertTrue(settings.needsSync)
+        L10n.vietnamese = false
+        XCTAssertEqual((try JSONSerialization.jsonObject(with: Data(settings.message.utf8)) as? [String: Any])?["lg"] as? String, "en")
+        L10n.vietnamese = true
+        XCTAssertEqual((try JSONSerialization.jsonObject(with: Data(settings.message.utf8)) as? [String: Any])?["lg"] as? String, "vi")
 
         // Values survive a restart.
         let again = WatchSettings(defaults: defaults)

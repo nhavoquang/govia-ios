@@ -68,12 +68,13 @@ The watch ignores any type it does not know, so older watch builds keep working.
 
 ## Watch settings (`cfg`)
 
-`{"t":"cfg","as":1,"vb":1,"ks":1,"zm":0,"th":"dark"}` carries the watch app's settings, which are edited on the iPhone:
+`{"t":"cfg","as":1,"vb":1,"ks":1,"zm":0,"th":"dark","lg":"vi"}` carries the watch app's settings, which are edited on the iPhone:
 
 - `as`: start navigating automatically when a route arrives (1/0).
 - `vb`: vibrate before turns (1/0).
 - `ks`: keep the screen on while navigating (1/0).
 - `zm`: map zoom, 0 = near, 1 = medium, 2 = far.
 - `th`: map theme, `dark` or `light`.
+- `lg`: language chosen in the iPhone app, `vi` or `en`. The watch uses it instead of its system language once received.
 
 The phone sends it as the first message of every route, before `start`. The watch stores the values and applies them right away. Watches that do not know `cfg` ignore it.
