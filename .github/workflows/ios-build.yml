@@ -6,8 +6,8 @@ on:
 
 jobs:
   build:
-    # Whatever macOS image GitHub currently supports; Xcode 16 is selected below when present.
-    runs-on: macos-latest
+    # Intel macOS pool: the arm64 pool keeps failing with "job was not acquired". Xcode 16 selected below.
+    runs-on: macos-15-intel
     timeout-minutes: 30
     env:
       # Set these in GitHub > Settings > Secrets and variables > Actions once Huawei approves Wear Engine.
