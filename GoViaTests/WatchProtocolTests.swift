@@ -6,6 +6,12 @@ import XCTest
 /// Every message is also printed as "GOVIA_MSG <json>" so CI can hand them to the watch's own decoder.
 final class WatchProtocolTests: XCTestCase {
 
+    override func setUp() {
+        super.setUp()
+        L10n.vietnamese = true   // assertions below use the Vietnamese texts
+    }
+
+
     // MARK: Decoder (mirror of the watch's decoder)
 
     private static let alphabet = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_")
@@ -201,6 +207,17 @@ final class WatchProtocolTests: XCTestCase {
         XCTAssertEqual(speeds.first, [0, 50])
         XCTAssertEqual(speeds.map { $0[1] }.prefix(3), [50, 60, 0])
         print("GOVIA_SUMMARY messages=\(messages.count) bytes=\(messages.reduce(0) { $0 + $1.utf8.count }) route=\(routePoints.count) turns=\(turnCount) roads=\(roadsDecoded) names=\(namesDecoded) water=\(waterDecoded)")
+    }
+
+    func testSameNameWaysAreJoined() {
+        let a = RoadLine(cls: 1, name: "Phố Huế", points: [coord(0, 0), coord(80, 0)])
+        let b = RoadLine(cls: 2, name: "Phố Huế", points: [coord(160, 0), coord(80, 0)])   // reversed, touches a's end
+        let c = RoadLine(cls: 1, name: "Phố Huế", points: [coord(0, 500), coord(80, 500)])  // separate stretch
+        let d = RoadLine(cls: 3, name: nil, points: [coord(0, 0), coord(0, 80)])
+        let joined = WatchPacker.joinNamed([a, b, c, d])
+        XCTAssertEqual(joined.count, 2)
+        XCTAssertEqual(joined.first?.points.count, 3)
+        XCTAssertEqual(joined.first?.cls, 2)
     }
 
     func testMaxspeedParsing() {

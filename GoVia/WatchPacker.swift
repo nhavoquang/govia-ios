@@ -16,7 +16,7 @@ struct WatchRoute {
         var major: Bool { cls >= 2 }
     }
 
-    /// A street name drawn along a stretch of its road (about 160 m), so it can follow curves.
+    /// A street name drawn along a stretch of its road (about 400 m), so it can follow curves.
     struct Label {
         var name: String
         var cls: Int
@@ -218,12 +218,13 @@ enum WatchPacker {
         return out
     }
 
-    /// Street-name stretches: every ~180 m along each named road, a ~160 m piece of its line
-    /// (at least 140 m from another label with the same name). Bigger roads win when over budget.
+    /// Street-name stretches: every ~450 m along each named street (ways with the same name joined), a ~400 m piece of its line
+    /// (at least 300 m from another label with the same name). Bigger roads win when over budget.
     static func labels(for roads: [RoadLine], origin: CLLocationCoordinate2D, route: [(Double, Double)]) -> [WatchRoute.Label] {
         var out: [WatchRoute.Label] = []
         var centres: [(String, Double, Double)] = []
-        for road in roads {
+        // OSM splits one street into many short ways; join them first so long names have room.
+        for road in joinNamed(roads) {
             guard let raw = road.name, !raw.isEmpty else { continue }
             let name = String(raw.prefix(28))
             let pts = road.points.map { project($0, origin: origin) }
@@ -233,19 +234,19 @@ enum WatchPacker {
             }
             let total = cumulative.last ?? 0
             guard total >= 35 else { continue }
-            let window = min(160.0, total)
-            var start = max(0, (total.truncatingRemainder(dividingBy: 180) - window) / 2)
+            let window = min(400.0, total)
+            var start = max(0, (total.truncatingRemainder(dividingBy: 450) - window) / 2)
             while start + window <= total + 0.1 {
                 let piece = slice(pts, cumulative, from: start, to: start + window)
-                start += 180
+                start += 450
                 guard piece.count >= 2 else { continue }
                 let mid = piece[piece.count / 2]
-                if centres.contains(where: { $0.0 == name && hypot($0.1 - mid.0, $0.2 - mid.1) < 140 }) { continue }
+                if centres.contains(where: { $0.0 == name && hypot($0.1 - mid.0, $0.2 - mid.1) < 300 }) { continue }
                 centres.append((name, mid.0, mid.1))
                 var idx = simplifyIndices(piece, tolerance: 4)
-                if idx.count > 8 { idx = simplifyIndices(piece, tolerance: 10) }
+                if idx.count > 10 { idx = simplifyIndices(piece, tolerance: 10) }
                 out.append(WatchRoute.Label(name: name, cls: road.cls,
-                                            path: idx.prefix(8).map { [Int(piece[$0].0.rounded()), Int(piece[$0].1.rounded())] }))
+                                            path: idx.prefix(10).map { [Int(piece[$0].0.rounded()), Int(piece[$0].1.rounded())] }))
             }
         }
         // Closest to the route first (that is where the watch looks), bigger roads break ties:
@@ -261,6 +262,51 @@ enum WatchPacker {
             return best - Double(label.cls) * 40
         }
         return Array(out.map { ($0, score($0)) }.sorted { $0.1 < $1.1 }.prefix(maxLabels).map { $0.0 })
+    }
+
+    /// Chains named ways that share an end point (within 2 m) into one line per stretch of street.
+    /// The joined line keeps the biggest class of its parts. Unnamed roads are dropped.
+    static func joinNamed(_ roads: [RoadLine]) -> [RoadLine] {
+        func near(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Bool {
+            abs(a.latitude - b.latitude) < 0.000018 && abs(a.longitude - b.longitude) < 0.000019
+        }
+        var byName: [String: [RoadLine]] = [:]
+        var order: [String] = []
+        for road in roads {
+            guard let name = road.name, !name.isEmpty, road.points.count >= 2 else { continue }
+            if byName[name] == nil { order.append(name) }
+            byName[name, default: []].append(road)
+        }
+        var out: [RoadLine] = []
+        for name in order {
+            var pool = byName[name] ?? []
+            while !pool.isEmpty {
+                var line = pool.removeFirst()
+                var grew = true
+                while grew {
+                    grew = false
+                    for i in pool.indices {
+                        let other = pool[i]
+                        let a = line.points, b = other.points
+                        var joined: [CLLocationCoordinate2D]?
+                        if near(a.last!, b.first!) { joined = a + b.dropFirst() }
+                        else if near(a.last!, b.last!) { joined = a + b.reversed().dropFirst() }
+                        else if near(a.first!, b.last!) { joined = b + a.dropFirst() }
+                        else if near(a.first!, b.first!) { joined = b.reversed() + a.dropFirst() }
+                        if let joined {
+                            line.points = joined
+                            line.cls = max(line.cls, other.cls)
+                            pool.remove(at: i)
+                            grew = true
+                            break
+                        }
+                    }
+                }
+                out.append(line)
+            }
+        }
+        // Keep the original "bigger roads first" order.
+        return out.sorted { $0.cls > $1.cls }
     }
 
     /// The part of a polyline between two distances along it.

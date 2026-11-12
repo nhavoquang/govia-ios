@@ -29,7 +29,7 @@ enum SharedLink {
         let sharedName = textLines.first ?? ""
 
         if let pair = coordinatePair(text), firstURL(in: text) == nil {
-            return .place(name: "Điểm đã chia sẻ", coordinate: pair)
+            return .place(name: L("Điểm đã chia sẻ", "Shared place"), coordinate: pair)
         }
 
         guard let url = firstURL(in: text) else {
@@ -61,7 +61,7 @@ enum SharedLink {
             if name.isEmpty, let n = page.name { name = n }
         }
 
-        let label = name.isEmpty ? "Điểm đã chia sẻ" : name
+        let label = name.isEmpty ? L("Điểm đã chia sẻ", "Shared place") : name
         if let pinned { return .place(name: label, coordinate: pinned) }
         if let placeViewport { return .place(name: label, coordinate: placeViewport) }
 

@@ -8,7 +8,7 @@ struct WatchPreviewView: View {
 
     var body: some View {
         VStack(spacing: 16) {
-            Text("Bản đồ trên đồng hồ").font(.headline)
+            Text(L("Bản đồ trên đồng hồ", "Map on the watch")).font(.headline)
             Canvas { context, size in
                 draw(in: &context, size: size)
             }
@@ -18,13 +18,13 @@ struct WatchPreviewView: View {
             .overlay(Circle().stroke(Color.gray.opacity(0.5), lineWidth: 6))
 
             HStack {
-                Text("Gần").font(.caption)
+                Text(L("Gần", "Near")).font(.caption)
                 Slider(value: $metersAcross, in: 200...3000)
-                Text("Xa").font(.caption)
+                Text(L("Xa", "Far")).font(.caption)
             }
             .padding(.horizontal, 32)
 
-            Text("\(route.route.count) điểm lộ trình · \(route.turns.count) chỗ rẽ · \(route.roads.count) đoạn đường")
+            Text(L("\(route.route.count) điểm lộ trình · \(route.turns.count) chỗ rẽ · \(route.roads.count) đoạn đường", "\(route.route.count) route points · \(route.turns.count) turns · \(route.roads.count) road pieces"))
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

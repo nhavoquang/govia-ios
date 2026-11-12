@@ -9,9 +9,9 @@ final class WatchSettings: ObservableObject {
         var id: Int { rawValue }
         var label: String {
             switch self {
-            case .near: return "Gần"
-            case .medium: return "Vừa"
-            case .far: return "Xa"
+            case .near: return L("Gần", "Near")
+            case .medium: return L("Vừa", "Medium")
+            case .far: return L("Xa", "Far")
             }
         }
     }
@@ -19,7 +19,7 @@ final class WatchSettings: ObservableObject {
     enum MapTheme: String, CaseIterable, Identifiable {
         case dark, light
         var id: String { rawValue }
-        var label: String { self == .dark ? "Tối" : "Sáng" }
+        var label: String { self == .dark ? L("Tối", "Dark") : L("Sáng", "Light") }
     }
 
     @Published var autoStart: Bool { didSet { save() } }

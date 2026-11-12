@@ -100,7 +100,7 @@ struct MapView: UIViewRepresentable {
                 } else {
                     let p = MLNPointAnnotation()
                     p.coordinate = d
-                    p.title = "Điểm đến"
+                    p.title = L("Điểm đến", "Destination")
                     map.addAnnotation(p)
                     pin = p
                 }

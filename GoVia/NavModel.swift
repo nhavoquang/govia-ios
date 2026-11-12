@@ -58,15 +58,15 @@ final class NavModel: ObservableObject {
             let id = (object["id"] as? Int) ?? awaitingAck
             if let id, let waiting = awaitingAck, id != waiting { return }  // ack for an older route
             lastAckedId = id
-            if !isSending { sendStatus = "Đồng hồ đã nhận đủ lộ trình." }
+            if !isSending { sendStatus = L("Đồng hồ đã nhận đủ lộ trình.", "The watch received the whole route.") }
         case "started":
-            sendStatus = "Đồng hồ đang chỉ đường."
+            sendStatus = L("Đồng hồ đang chỉ đường.", "The watch is navigating.")
         case "arrived":
-            sendStatus = "Đồng hồ báo đã đến nơi."
+            sendStatus = L("Đồng hồ báo đã đến nơi.", "The watch says you have arrived.")
         case "reroute":
             guard let at = object["at"] as? [Double], at.count == 2, destination != nil else { return }
             let here = CLLocation(latitude: at[0], longitude: at[1])
-            sendStatus = "Đồng hồ báo lệch đường, đang tìm đường mới..."
+            sendStatus = L("Đồng hồ báo lệch đường, đang tìm đường mới...", "The watch is off route, finding a new route...")
             recalculate(from: here, thenSend: true)
         default:
             break
@@ -78,7 +78,7 @@ final class NavModel: ObservableObject {
         results = []
         errorText = nil
         isSearching = true
-        searchText = "Đang mở link bản đồ..."
+        searchText = L("Đang mở link bản đồ...", "Opening the map link...")
         Task {
             let resolved = await SharedLink.resolve(text)
             isSearching = false
@@ -98,14 +98,14 @@ final class NavModel: ObservableObject {
                     // One hit, or the nearest hit is where Google's map was centred: use it directly.
                     choose(first, from: location)
                 } else if found.isEmpty {
-                    errorText = "Không tìm thấy \"\(queries.first ?? "")\". Thử gõ tên ngắn hơn hoặc nhấn giữ trên bản đồ để chọn."
+                    errorText = L("Không tìm thấy \"\(queries.first ?? "")\". Thử gõ tên ngắn hơn hoặc nhấn giữ trên bản đồ để chọn.", "Could not find \"\(queries.first ?? "")\". Try a shorter name or long-press the map.")
                 } else {
                     results = Array(found.prefix(5))
-                    errorText = "Chọn đúng địa điểm trong danh sách."
+                    errorText = L("Chọn đúng địa điểm trong danh sách.", "Pick the right place from the list.")
                 }
             case nil:
                 searchText = ""
-                errorText = "Không đọc được địa điểm từ link này."
+                errorText = L("Không đọc được địa điểm từ link này.", "Could not read a place from this link.")
             }
         }
     }
@@ -130,12 +130,12 @@ final class NavModel: ObservableObject {
                 if results.isEmpty {
                     results = (try? await search.searchNominatim(text, near: near ?? Self.defaultStart)) ?? []
                 }
-                if results.isEmpty { errorText = "Không tìm thấy địa điểm nào." }
+                if results.isEmpty { errorText = L("Không tìm thấy địa điểm nào.", "No places found.") }
                 if autoPick, results.count == 1, let only = results.first {
                     choose(only, from: location)
                 }
             } catch {
-                errorText = "Không tìm được: \(error.localizedDescription)"
+                errorText = L("Không tìm được: \(error.localizedDescription)", "Search failed: \(error.localizedDescription)")
             }
             isSearching = false
         }
@@ -148,7 +148,7 @@ final class NavModel: ObservableObject {
         setDestination(place.coordinate, name: place.name, from: location)
     }
 
-    func setDestination(_ coordinate: CLLocationCoordinate2D, name: String = "Điểm đã chọn", from location: CLLocation?) {
+    func setDestination(_ coordinate: CLLocationCoordinate2D, name: String = L("Điểm đã chọn", "Selected place"), from location: CLLocation?) {
         destination = coordinate
         destinationName = name
         recalculate(from: location)
@@ -179,7 +179,7 @@ final class NavModel: ObservableObject {
             route = nil
             watchRoute = nil
             routeVersion += 1
-            errorText = "Chưa có vị trí của bạn. Hãy bật quyền Vị trí cho GoVia trong Cài đặt rồi thử lại."
+            errorText = L("Chưa có vị trí của bạn. Hãy bật quyền Vị trí cho GoVia trong Cài đặt rồi thử lại.", "Your location is not available. Allow Location for GoVia in Settings and try again.")
             return
         }
         let mode = self.mode
@@ -240,22 +240,22 @@ final class NavModel: ObservableObject {
                 if useWatch {
                     let report = try await watchLink.send(messages)
                     if report.sent > 0 { watchSettings.markSynced() }
-                    let missing = report.extrasFailed == 0 ? "" : " (thiếu \(report.extrasFailed) gói chi tiết bản đồ)"
+                    let missing = report.extrasFailed == 0 ? "" : L(" (thiếu \(report.extrasFailed) gói chi tiết bản đồ)", " (\(report.extrasFailed) map detail packets missing)")
                     if lastAckedId == routeId {
-                        sendStatus = "Đồng hồ đã nhận đủ lộ trình" + missing + "."
+                        sendStatus = L("Đồng hồ đã nhận đủ lộ trình", "The watch received the whole route") + missing + "."
                     } else {
                         // Only the watch's "ack" proves it took the route; until then say "waiting".
-                        sendStatus = "Đã gửi \(messages.count) gói (\(Self.kb(bytes)))" + missing + ", đang chờ đồng hồ xác nhận..."
+                        sendStatus = L("Đã gửi \(messages.count) gói (\(Self.kb(bytes)))", "Sent \(messages.count) packets (\(Self.kb(bytes)))") + missing + L(", đang chờ đồng hồ xác nhận...", ", waiting for the watch to confirm...")
                         waitForAck(routeId)
                     }
                 } else {
                     try await preview.send(messages)
                     let reason = watchLink.setupProblem ?? ""
-                    sendStatus = "Đã đóng gói \(messages.count) gói tin (\(Self.kb(bytes))), chưa gửi thật. \(reason)"
+                    sendStatus = L("Đã đóng gói \(messages.count) gói tin (\(Self.kb(bytes))), chưa gửi thật. \(reason)", "Packed \(messages.count) packets (\(Self.kb(bytes))), not sent yet. \(reason)")
                 }
             } catch {
                 awaitingAck = nil
-                sendStatus = "Gửi thất bại: \(error.localizedDescription)"
+                sendStatus = L("Gửi thất bại: \(error.localizedDescription)", "Sending failed: \(error.localizedDescription)")
             }
             isSending = false
         }
@@ -269,7 +269,7 @@ final class NavModel: ObservableObject {
         Task {
             try? await Task.sleep(nanoseconds: 25_000_000_000)
             guard awaitingAck == routeId, lastAckedId != routeId else { return }
-            sendStatus = "Đã gửi nhưng đồng hồ chưa xác nhận. Xem GoVia trên đồng hồ đã hiện đường chưa; nếu chưa, mở màn hình chính GoVia rồi gửi lại."
+            sendStatus = L("Đã gửi nhưng đồng hồ chưa xác nhận. Xem GoVia trên đồng hồ đã hiện đường chưa; nếu chưa, mở màn hình chính GoVia rồi gửi lại.", "Sent, but the watch has not confirmed. Check whether GoVia on the watch shows the route; if not, open the GoVia home screen and send again.")
         }
     }
 
@@ -299,7 +299,7 @@ final class NavModel: ObservableObject {
 
     static func durationText(_ seconds: Double) -> String {
         let minutes = max(1, Int((seconds / 60).rounded()))
-        if minutes < 60 { return "\(minutes) phút" }
-        return "\(minutes / 60) giờ \(minutes % 60) phút"
+        if minutes < 60 { return L("\(minutes) phút", "\(minutes) min") }
+        return L("\(minutes / 60) giờ \(minutes % 60) phút", "\(minutes / 60) h \(minutes % 60) min")
     }
 }

@@ -71,9 +71,9 @@ struct FloatingTabBar: View {
 
     var body: some View {
         HStack(spacing: 6) {
-            item(.watch, "Đồng hồ", "applewatch", badge: WatchState(link: link).color)
-            item(.map, "Bản đồ", "map", badge: nil)
-            item(.settings, "Cài đặt", "gearshape", badge: nil)
+            item(.watch, L("Đồng hồ", "Watch"), "applewatch", badge: WatchState(link: link).color)
+            item(.map, L("Bản đồ", "Map"), "map", badge: nil)
+            item(.settings, L("Cài đặt", "Settings"), "gearshape", badge: nil)
         }
         .padding(7)
         .background(.regularMaterial, in: Capsule())
@@ -143,19 +143,19 @@ struct WatchState {
     }
 
     var title: String {
-        guard let name = link.watchName else { return "Chưa kết nối đồng hồ" }
+        guard let name = link.watchName else { return L("Chưa kết nối đồng hồ", "Watch not connected") }
         return name
     }
 
     var subtitle: String {
         if let problem = link.setupProblem { return problem }
         guard link.watchName != nil else { return link.statusText }
-        return link.appReachable ? "Đã kết nối · GoVia đang mở" : "Hãy mở GoVia trên đồng hồ"
+        return link.appReachable ? L("Đã kết nối · GoVia đang mở", "Connected · GoVia is open") : L("Hãy mở GoVia trên đồng hồ", "Open GoVia on the watch")
     }
 
     var short: String {
-        guard let name = link.watchName else { return "Chưa kết nối" }
-        return link.appReachable ? name : "\(name) · chưa mở GoVia"
+        guard let name = link.watchName else { return L("Chưa kết nối", "Not connected") }
+        return link.appReachable ? name : L("\(name) · chưa mở GoVia", "\(name) · GoVia not open")
     }
 }
 
@@ -241,7 +241,7 @@ struct MapScreen: View {
                 .background(.regularMaterial, in: Circle())
                 .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
         }
-        .accessibilityLabel("Về vị trí của tôi")
+        .accessibilityLabel(L("Về vị trí của tôi", "Go to my location"))
     }
 
     // MARK: Search
@@ -251,7 +251,7 @@ struct MapScreen: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(.secondary)
-            TextField("Bạn muốn đi đâu?", text: $nav.searchText)
+            TextField(L("Bạn muốn đi đâu?", "Where to?"), text: $nav.searchText)
                 .font(.system(.body, design: .rounded))
                 .focused($searchFocused)
                 .submitLabel(.search)
@@ -273,10 +273,10 @@ struct MapScreen: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                 }
-                .accessibilityLabel("Xoá")
+                .accessibilityLabel(L("Xoá", "Clear"))
             }
             if searchFocused {
-                Button("Huỷ") {
+                Button(L("Huỷ", "Cancel")) {
                     searchFocused = false
                     completer.clear()
                 }
@@ -355,10 +355,10 @@ struct MapScreen: View {
             if location.authorization == .denied || location.authorization == .restricted {
                 HStack(spacing: 10) {
                     IconTile(symbol: "location.slash.fill", color: .orange)
-                    Text("Cần quyền Vị trí để tìm đường từ chỗ bạn đứng.")
+                    Text(L("Cần quyền Vị trí để tìm đường từ chỗ bạn đứng.", "Location access is needed to route from where you are."))
                         .font(.footnote)
                     Spacer(minLength: 4)
-                    Button("Mở") { openSettings() }
+                    Button(L("Mở", "Open")) { openSettings() }
                         .font(.footnote.weight(.semibold))
                 }
             }
@@ -387,10 +387,10 @@ struct MapScreen: View {
     /// No destination yet: a greeting and the recent places as one-tap chips.
     private var idleContent: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Đi đâu hôm nay?")
+            Text(L("Đi đâu hôm nay?", "Where to today?"))
                 .font(.system(.title3, design: .rounded).weight(.bold))
             if nav.recents.items.isEmpty {
-                Text("Tìm địa chỉ, hoặc nhấn giữ trên bản đồ để chọn điểm đến.")
+                Text(L("Tìm địa chỉ, hoặc nhấn giữ trên bản đồ để chọn điểm đến.", "Search an address, or long-press the map to pick a destination."))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
@@ -419,7 +419,7 @@ struct MapScreen: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(nav.destinationName.isEmpty ? "Điểm đã chọn" : nav.destinationName)
+                    Text(nav.destinationName.isEmpty ? L("Điểm đã chọn", "Selected place") : nav.destinationName)
                         .font(.system(.title3, design: .rounded).weight(.bold))
                         .lineLimit(2)
                     routeMeta
@@ -434,7 +434,7 @@ struct MapScreen: View {
             } label: {
                 HStack(spacing: 8) {
                     if nav.isSending { ProgressView().tint(.white) } else { Image(systemName: "applewatch.radiowaves.left.and.right") }
-                    Text(nav.isSending ? "Đang gửi..." : "Gửi lên đồng hồ")
+                    Text(nav.isSending ? L("Đang gửi...", "Sending...") : L("Gửi lên đồng hồ", "Send to watch"))
                 }
             }
             .buttonStyle(PrimaryButtonStyle())
@@ -447,7 +447,7 @@ struct MapScreen: View {
                 Button {
                     showWatchPreview = true
                 } label: {
-                    Label("Xem trước", systemImage: "eye")
+                    Label(L("Xem trước", "Preview"), systemImage: "eye")
                 }
                 .buttonStyle(SoftButtonStyle())
                 .disabled(nav.watchRoute == nil)
@@ -468,7 +468,7 @@ struct MapScreen: View {
         if nav.isRouting {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
-                Text("Đang tìm đường...").font(.subheadline).foregroundStyle(.secondary)
+                Text(L("Đang tìm đường...", "Finding a route...")).font(.subheadline).foregroundStyle(.secondary)
             }
         } else if let route = nav.route {
             HStack(spacing: 6) {
@@ -478,15 +478,15 @@ struct MapScreen: View {
                 Text("·").foregroundStyle(.secondary)
                 Text(NavModel.distanceText(route.distance))
                 Text("·").foregroundStyle(.secondary)
-                Text("\(route.turns.count) chỗ rẽ")
+                Text(L("\(route.turns.count) chỗ rẽ", "\(route.turns.count) turns"))
             }
             .font(.subheadline)
             if nav.usedDefaultStart {
-                Text("Chưa có vị trí, đang xuất phát từ Hồ Hoàn Kiếm.")
+                Text(L("Chưa có vị trí, đang xuất phát từ Hồ Hoàn Kiếm.", "No location yet, starting from Hoan Kiem Lake."))
                     .font(.caption)
                     .foregroundStyle(.orange)
             } else if nav.watchRoute == nil {
-                Text("Đang chuẩn bị bản đồ cho đồng hồ...")
+                Text(L("Đang chuẩn bị bản đồ cho đồng hồ...", "Preparing the map for the watch..."))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -519,7 +519,7 @@ struct WatchDot: View {
                 }
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Đồng hồ: \(state.short)")
+        .accessibilityLabel(L("Đồng hồ: \(state.short)", "Watch: \(state.short)"))
     }
 }
 
@@ -590,9 +590,9 @@ struct RecentList: View {
     private var list: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Gần đây").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                Text(L("Gần đây", "Recent")).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                 Spacer()
-                Button("Xoá hết") { recents.clearAll() }
+                Button(L("Xoá hết", "Clear all")) { recents.clearAll() }
                     .font(.footnote)
             }
             .padding(.horizontal, 14)
@@ -618,7 +618,7 @@ struct RecentList: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("Xoá \(item.name)")
+                            .accessibilityLabel(L("Xoá \(item.name)", "Remove \(item.name)"))
                         }
                         Divider().padding(.leading, 60)
                     }
@@ -643,12 +643,12 @@ struct PhoneGuidanceButton: View {
             Button {
                 guidance.stop()
             } label: {
-                Label("Dừng", systemImage: "stop.fill")
+                Label(L("Dừng", "Stop"), systemImage: "stop.fill")
             }
             .buttonStyle(SoftButtonStyle(tint: .red))
         } else {
             Button(action: start) {
-                Label("Báo rẽ", systemImage: "bell.badge.fill")
+                Label(L("Báo rẽ", "Turn alerts"), systemImage: "bell.badge.fill")
             }
             .buttonStyle(SoftButtonStyle())
             .disabled(!canStart)
@@ -671,7 +671,7 @@ struct PhoneGuidanceStatus: View {
                     Spacer(minLength: 0)
                 }
                 if guidance.notificationsDenied {
-                    Text("Chưa cho phép thông báo nên đồng hồ sẽ không rung. Bật trong Cài đặt > GoVia > Thông báo.")
+                    Text(L("Chưa cho phép thông báo nên đồng hồ sẽ không rung. Bật trong Cài đặt > GoVia > Thông báo.", "Notifications are off, so the watch will not vibrate. Turn them on in Settings > GoVia > Notifications."))
                         .font(.caption)
                         .foregroundStyle(.orange)
                 }

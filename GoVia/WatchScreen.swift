@@ -21,7 +21,7 @@ struct WatchScreen: View {
                 .padding(.bottom, Theme.tabBarClearance)
             }
             .background(Color(.systemGroupedBackground).ignoresSafeArea())
-            .navigationTitle("Đồng hồ")
+            .navigationTitle(L("Đồng hồ", "Watch"))
         }
         .sheet(isPresented: $showPreview) {
             if let watchRoute = nav.watchRoute {
@@ -66,7 +66,7 @@ struct WatchScreen: View {
                 } label: {
                     HStack(spacing: 8) {
                         if link.isBusy { ProgressView().tint(.white) } else { Image(systemName: "arrow.triangle.2.circlepath") }
-                        Text(link.watchName == nil ? "Kết nối đồng hồ" : "Kiểm tra lại")
+                        Text(link.watchName == nil ? L("Kết nối đồng hồ", "Connect watch") : L("Kiểm tra lại", "Check again"))
                     }
                 }
                 .buttonStyle(PrimaryButtonStyle())
@@ -82,17 +82,17 @@ struct WatchScreen: View {
 
     private var routeCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("LỘ TRÌNH")
+            Text(L("LỘ TRÌNH", "ROUTE"))
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
             if let route = nav.route, nav.destination != nil {
                 HStack(spacing: 12) {
                     IconTile(symbol: "flag.checkered")
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(nav.destinationName.isEmpty ? "Điểm đã chọn" : nav.destinationName)
+                        Text(nav.destinationName.isEmpty ? L("Điểm đã chọn", "Selected place") : nav.destinationName)
                             .font(.headline)
                             .lineLimit(1)
-                        Text("\(NavModel.distanceText(route.distance)) · \(NavModel.durationText(route.duration)) · \(route.turns.count) chỗ rẽ")
+                        Text(L("\(NavModel.distanceText(route.distance)) · \(NavModel.durationText(route.duration)) · \(route.turns.count) chỗ rẽ", "\(NavModel.distanceText(route.distance)) · \(NavModel.durationText(route.duration)) · \(route.turns.count) turns"))
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -105,14 +105,14 @@ struct WatchScreen: View {
                     Button {
                         nav.sendToWatch()
                     } label: {
-                        Label(nav.isSending ? "Đang gửi..." : "Gửi lại", systemImage: "paperplane.fill")
+                        Label(nav.isSending ? L("Đang gửi...", "Sending...") : L("Gửi lại", "Send again"), systemImage: "paperplane.fill")
                     }
                     .buttonStyle(SoftButtonStyle())
                     .disabled(nav.watchRoute == nil || nav.isSending)
                     Button {
                         showPreview = true
                     } label: {
-                        Label("Xem trước", systemImage: "eye")
+                        Label(L("Xem trước", "Preview"), systemImage: "eye")
                     }
                     .buttonStyle(SoftButtonStyle())
                     .disabled(nav.watchRoute == nil)
@@ -120,12 +120,12 @@ struct WatchScreen: View {
             } else {
                 HStack(spacing: 12) {
                     IconTile(symbol: "map", color: .gray)
-                    Text("Chưa chọn điểm đến.")
+                    Text(L("Chưa chọn điểm đến.", "No destination yet."))
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                 }
                 Button(action: openMap) {
-                    Label("Chọn điểm đến", systemImage: "magnifyingglass")
+                    Label(L("Chọn điểm đến", "Choose a destination"), systemImage: "magnifyingglass")
                 }
                 .buttonStyle(SoftButtonStyle())
             }
@@ -138,18 +138,18 @@ struct WatchScreen: View {
 
     private var stepsCard: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("CÁCH KẾT NỐI")
+            Text(L("CÁCH KẾT NỐI", "HOW TO CONNECT"))
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
-            step(1, "heart.fill", .red, "Ghép đồng hồ với Huawei Health", "Bật Bluetooth trên iPhone.")
-            step(2, "square.and.arrow.down.fill", .blue, "Cài GoVia trên đồng hồ", "Từ AppGallery trong Huawei Health.")
-            step(3, "applewatch", Theme.teal, "Mở GoVia trên đồng hồ", "Rồi bấm \"Kết nối đồng hồ\" ở trên.")
+            step(1, "heart.fill", .red, L("Ghép đồng hồ với Huawei Health", "Pair the watch in Huawei Health"), L("Bật Bluetooth trên iPhone.", "Turn on Bluetooth on the iPhone."))
+            step(2, "square.and.arrow.down.fill", .blue, L("Cài GoVia trên đồng hồ", "Install GoVia on the watch"), L("Từ AppGallery trong Huawei Health.", "From AppGallery in Huawei Health."))
+            step(3, "applewatch", Theme.teal, L("Mở GoVia trên đồng hồ", "Open GoVia on the watch"), L("Rồi bấm \"Kết nối đồng hồ\" ở trên.", "Then tap \"Connect watch\" above."))
             Divider()
             HStack(alignment: .top, spacing: 12) {
                 IconTile(symbol: "bell.badge.fill", color: .orange)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Đồng hồ khác?").font(.subheadline.weight(.semibold))
-                    Text("Nút \"Báo rẽ\" gửi chỗ rẽ thành thông báo, hiện trên mọi đồng hồ Huawei đã bật thông báo cho GoVia trong Huawei Health.")
+                    Text(L("Đồng hồ khác?", "Another watch?")).font(.subheadline.weight(.semibold))
+                    Text(L("Nút \"Báo rẽ\" gửi chỗ rẽ thành thông báo, hiện trên mọi đồng hồ Huawei đã bật thông báo cho GoVia trong Huawei Health.", "\"Turn alerts\" sends each turn as a notification, shown on any Huawei watch with GoVia notifications on in Huawei Health."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

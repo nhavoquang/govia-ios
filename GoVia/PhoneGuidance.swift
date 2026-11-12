@@ -142,13 +142,13 @@ struct GuidanceTracker {
 
     static func action(_ direction: String) -> String {
         switch direction {
-        case "left": return "rẽ trái"
-        case "right": return "rẽ phải"
-        case "sharp_left": return "rẽ gắt trái"
-        case "sharp_right": return "rẽ gắt phải"
-        case "uturn": return "quay đầu"
-        case "arrive": return "tới nơi"
-        default: return "đi thẳng"
+        case "left": return L("rẽ trái", "turn left")
+        case "right": return L("rẽ phải", "turn right")
+        case "sharp_left": return L("rẽ gắt trái", "sharp left")
+        case "sharp_right": return L("rẽ gắt phải", "sharp right")
+        case "uturn": return L("quay đầu", "make a U-turn")
+        case "arrive": return L("tới nơi", "arrive")
+        default: return L("đi thẳng", "go straight")
         }
     }
 
@@ -156,22 +156,22 @@ struct GuidanceTracker {
     func text(for event: Event, destinationName: String) -> (title: String, body: String) {
         func street(_ turn: Int) -> String {
             let name = route.turns[turn].street
-            return name.isEmpty ? "" : "vào \(name)"
+            return name.isEmpty ? "" : L("vào \(name)", "onto \(name)")
         }
         switch event {
         case .approaching(let turn, let meters):
             let action = Self.action(route.turns[turn].direction)
             if route.turns[turn].direction == "arrive" {
-                return ("Sau \(meters) m: \(action)", destinationName)
+                return (L("Sau \(meters) m: \(action)", "In \(meters) m: \(action)"), destinationName)
             }
-            return ("Sau \(meters) m: \(action)", street(turn))
+            return (L("Sau \(meters) m: \(action)", "In \(meters) m: \(action)"), street(turn))
         case .turnNow(let turn):
             let action = Self.action(route.turns[turn].direction)
-            return (Self.capitalized(action) + " ngay", street(turn))
+            return (Self.capitalized(action) + L(" ngay", " now"), street(turn))
         case .offRoute:
-            return ("Lệch đường", "Đang tìm đường mới...")
+            return (L("Lệch đường", "Off route"), L("Đang tìm đường mới...", "Finding a new route..."))
         case .arrived:
-            return ("Đã đến nơi", destinationName)
+            return (L("Đã đến nơi", "Arrived"), destinationName)
         }
     }
 
@@ -235,7 +235,7 @@ final class PhoneGuidance: NSObject, ObservableObject {
         self.destinationName = destinationName
         tracker = GuidanceTracker(route: route)
         isActive = true
-        statusLine = "Đang bắt GPS..."
+        statusLine = L("Đang bắt GPS...", "Getting GPS...")
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { granted, _ in
             Task { @MainActor in self.notificationsDenied = !granted }
         }
@@ -244,15 +244,15 @@ final class PhoneGuidance: NSObject, ObservableObject {
         manager.allowsBackgroundLocationUpdates = true
         manager.showsBackgroundLocationIndicator = true
         manager.startUpdatingLocation()
-        post(title: "Bắt đầu chỉ đường", body: destinationName)
+        post(title: L("Bắt đầu chỉ đường", "Navigation started"), body: destinationName)
     }
 
     /// New route after a reroute; keeps guiding.
     func replace(route: RouteResult) {
         guard isActive else { return }
         tracker = GuidanceTracker(route: route)
-        statusLine = "Đã có đường mới"
-        post(title: "Đã có đường mới", body: destinationName)
+        statusLine = L("Đã có đường mới", "New route ready")
+        post(title: L("Đã có đường mới", "New route ready"), body: destinationName)
     }
 
     func stop() {
@@ -276,7 +276,7 @@ final class PhoneGuidance: NSObject, ObservableObject {
             post(title: text.title, body: text.body)
             if event == .offRoute { onReroute?(location) }
             if event == .arrived {
-                statusLine = "Đã đến nơi"
+                statusLine = L("Đã đến nơi", "Arrived")
                 isActive = false
                 manager.stopUpdatingLocation()
                 manager.allowsBackgroundLocationUpdates = false
@@ -287,7 +287,7 @@ final class PhoneGuidance: NSObject, ObservableObject {
             let t = tracker.route.turns[turn]
             let action = GuidanceTracker.action(t.direction)
             let street = t.street.isEmpty ? "" : " · \(t.street)"
-            statusLine = GuidanceTracker.capitalized(action) + " sau " + NavModel.distanceText(meters) + street
+            statusLine = GuidanceTracker.capitalized(action) + L(" sau ", " in ") + NavModel.distanceText(meters) + street
         }
     }
 

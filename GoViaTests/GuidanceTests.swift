@@ -4,6 +4,12 @@ import XCTest
 
 /// Drives GuidanceTracker along a synthetic L-shaped route and checks what would be announced.
 final class GuidanceTests: XCTestCase {
+
+    override func setUp() {
+        super.setUp()
+        L10n.vietnamese = true   // assertions below use the Vietnamese texts
+    }
+
     private let origin = CLLocationCoordinate2D(latitude: 21.0245, longitude: 105.8412)
 
     /// x, y in metres east/north of `origin`.
@@ -73,5 +79,9 @@ final class GuidanceTests: XCTestCase {
         XCTAssertEqual(far.body, "vào Trần Phú")
         XCTAssertEqual(tracker.text(for: .turnNow(turn: 0), destinationName: "").title, "Rẽ trái ngay")
         XCTAssertEqual(tracker.text(for: .arrived, destinationName: "Hồ Gươm").body, "Hồ Gươm")
+        L10n.vietnamese = false
+        XCTAssertEqual(tracker.text(for: .approaching(turn: 0, meters: 300), destinationName: "").title, "In 300 m: turn left")
+        XCTAssertEqual(tracker.text(for: .turnNow(turn: 0), destinationName: "").title, "Turn left now")
+        L10n.vietnamese = true
     }
 }

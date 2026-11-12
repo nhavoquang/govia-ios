@@ -11,8 +11,8 @@ enum TravelMode: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .moto: return "Xe máy"
-        case .car: return "Ô tô"
+        case .moto: return L("Xe máy", "Motorbike")
+        case .car: return L("Ô tô", "Car")
         }
     }
 
@@ -53,8 +53,8 @@ enum RoutingError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noRoute: return "Không tìm được đường đến điểm này."
-        case .server(let msg): return "Lỗi máy chủ tìm đường: \(msg)"
+        case .noRoute: return L("Không tìm được đường đến điểm này.", "No route to this place.")
+        case .server(let msg): return L("Lỗi máy chủ tìm đường: \(msg)", "Routing server error: \(msg)")
         }
     }
 }

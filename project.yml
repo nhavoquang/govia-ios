@@ -1,6 +1,7 @@
 name: GoVia
 options:
   bundleIdPrefix: com.nhavo
+  developmentLanguage: en
   deploymentTarget:
     iOS: "16.0"
 packages:
@@ -23,16 +24,18 @@ targets:
       path: GoVia/Info.plist
       properties:
         CFBundleDisplayName: GoVia
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, vi]
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UILaunchScreen: {}
         ITSAppUsesNonExemptEncryption: false
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
-        NSLocationWhenInUseUsageDescription: "GoVia dùng vị trí của bạn để tìm đường và báo chỗ rẽ, kể cả khi khoá màn hình trong lúc chỉ đường."
+        NSLocationWhenInUseUsageDescription: "GoVia uses your location to find routes and announce turns, also while the screen is locked during navigation."
         UIBackgroundModes:
           - location
-        NSBluetoothAlwaysUsageDescription: "GoVia dùng Bluetooth để gửi lộ trình sang đồng hồ Huawei."
+        NSBluetoothAlwaysUsageDescription: "GoVia uses Bluetooth to send routes to your Huawei watch."
         LSApplicationQueriesSchemes:
           - huaweischeme
           - huaweihealthwearengine
@@ -74,10 +77,13 @@ targets:
     platform: iOS
     sources:
       - GoViaShare
+      - path: GoVia/L10n.swift
     info:
       path: GoViaShare/Info.plist
       properties:
         CFBundleDisplayName: GoVia
+        CFBundleDevelopmentRegion: en
+        CFBundleLocalizations: [en, vi]
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         ITSAppUsesNonExemptEncryption: false

@@ -10,7 +10,7 @@ final class ShareViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        label.text = "Đang mở GoVia..."
+        label.text = L("Đang mở GoVia...", "Opening GoVia...")
         label.textAlignment = .center
         label.numberOfLines = 0
         label.translatesAutoresizingMaskIntoConstraints = false
@@ -27,7 +27,7 @@ final class ShareViewController: UIViewController {
         Task { @MainActor in
             let text = await collectSharedText()
             guard !text.isEmpty else {
-                finish(message: "Không có link bản đồ để mở.")
+                finish(message: L("Không có link bản đồ để mở.", "No map link to open."))
                 return
             }
             var components = URLComponents()
@@ -38,7 +38,7 @@ final class ShareViewController: UIViewController {
                 extensionContext?.completeRequest(returningItems: nil)
             } else {
                 UIPasteboard.general.string = text
-                finish(message: "Đã chép link. Mở GoVia và dán vào ô tìm kiếm.")
+                finish(message: L("Đã chép link. Mở GoVia và dán vào ô tìm kiếm.", "Link copied. Open GoVia and paste it into search."))
             }
         }
     }

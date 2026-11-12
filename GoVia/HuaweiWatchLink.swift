@@ -37,7 +37,7 @@ struct WearEngineConfig {
         if clientId.isEmpty { names.append("Client ID") }
         if clientSecret.isEmpty { names.append("Client Secret") }
         if schemeSecret.isEmpty { names.append("Scheme Secret") }
-        if watchFingerprint.isEmpty { names.append("fingerprint app đồng hồ") }
+        if watchFingerprint.isEmpty { names.append(L("fingerprint app đồng hồ", "watch app fingerprint")) }
         return names
     }
 }
@@ -49,7 +49,7 @@ enum WatchLinkError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .notReady(let reason): return reason
-        case .sendFailed(let code): return "Gửi thất bại (\(WatchStatus.describe(code)))."
+        case .sendFailed(let code): return L("Gửi thất bại (\(WatchStatus.describe(code))).", "Sending failed (\(WatchStatus.describe(code))).")
         }
     }
 }
@@ -65,27 +65,27 @@ enum WatchStatus {
 
     static func describe(_ code: Int) -> String {
         switch code {
-        case timeout: return "đồng hồ không phản hồi (hết thời gian chờ)"
-        case -1: return "app chưa có Wear Engine SDK"
-        case 0, 207: return "thành công"
-        case 3: return "Huawei Health chưa đăng nhập"
-        case 4, 211: return "chưa ghép đồng hồ với Huawei Health"
-        case 7, 8, 9, 217, 219: return "chưa cấp quyền trong Huawei Health"
-        case 13: return "phần mềm đồng hồ quá cũ"
-        case 14: return "Huawei Health quá cũ"
-        case 16: return "đồng hồ đang mất kết nối"
-        case 17: return "cần tìm lại đồng hồ"
-        case 21: return "Bluetooth đang tắt"
-        case 22: return "chưa cho phép Bluetooth"
-        case 200: return "chưa cài GoVia trên đồng hồ"
-        case 201: return "GoVia trên đồng hồ chưa mở"
-        case 202: return "GoVia trên đồng hồ đang chạy"
-        case 206: return "GoVia trên đồng hồ chưa ở màn hình chính"
-        case 212: return "chưa cài Huawei Health"
-        case 216: return "thông tin Wear Engine không khớp"
-        case 218: return "lỗi mạng"
-        case 220: return "cần mở Huawei Health"
-        default: return "mã \(code)"
+        case timeout: return L("đồng hồ không phản hồi (hết thời gian chờ)", "the watch did not respond (timeout)")
+        case -1: return L("app chưa có Wear Engine SDK", "the app has no Wear Engine SDK")
+        case 0, 207: return L("thành công", "success")
+        case 3: return L("Huawei Health chưa đăng nhập", "not signed in to Huawei Health")
+        case 4, 211: return L("chưa ghép đồng hồ với Huawei Health", "watch not paired in Huawei Health")
+        case 7, 8, 9, 217, 219: return L("chưa cấp quyền trong Huawei Health", "permission not granted in Huawei Health")
+        case 13: return L("phần mềm đồng hồ quá cũ", "watch software is too old")
+        case 14: return L("Huawei Health quá cũ", "Huawei Health is too old")
+        case 16: return L("đồng hồ đang mất kết nối", "the watch is disconnected")
+        case 17: return L("cần tìm lại đồng hồ", "the watch needs to be found again")
+        case 21: return L("Bluetooth đang tắt", "Bluetooth is off")
+        case 22: return L("chưa cho phép Bluetooth", "Bluetooth not allowed")
+        case 200: return L("chưa cài GoVia trên đồng hồ", "GoVia is not installed on the watch")
+        case 201: return L("GoVia trên đồng hồ chưa mở", "GoVia is not open on the watch")
+        case 202: return L("GoVia trên đồng hồ đang chạy", "GoVia is running on the watch")
+        case 206: return L("GoVia trên đồng hồ chưa ở màn hình chính", "GoVia on the watch is not on its home screen")
+        case 212: return L("chưa cài Huawei Health", "Huawei Health is not installed")
+        case 216: return L("thông tin Wear Engine không khớp", "Wear Engine details do not match")
+        case 218: return L("lỗi mạng", "network error")
+        case 220: return L("cần mở Huawei Health", "open Huawei Health")
+        default: return L("mã \(code)", "code \(code)")
         }
     }
 }
@@ -127,7 +127,7 @@ private func bridgeCall<T>(timeout: Double, fallback: T, _ start: (@escaping (T)
 /// Sends route messages to the GoVia watch app through Huawei Health (Wear Engine P2P).
 @MainActor
 final class HuaweiWatchLink: ObservableObject, WatchLink {
-    @Published private(set) var statusText = "Chưa kết nối đồng hồ"
+    @Published private(set) var statusText = L("Chưa kết nối đồng hồ", "Watch not connected")
     @Published private(set) var watchName: String?
     @Published private(set) var isAuthorized: Bool
     @Published private(set) var isBusy = false
@@ -152,11 +152,11 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
 
     var setupProblem: String? {
         if !GoViaWearBridge.isSDKAvailable() {
-            return "Bản build này chưa có Wear Engine SDK."
+            return L("Bản build này chưa có Wear Engine SDK.", "This build has no Wear Engine SDK.")
         }
         if !config.missing.isEmpty {
-            return "Chưa có thông tin Huawei: " + config.missing.joined(separator: ", ")
-                + ". Có sau khi Huawei duyệt dịch vụ Wear Engine."
+            return L("Chưa có thông tin Huawei: ", "Huawei details missing: ") + config.missing.joined(separator: ", ")
+                + L(". Có sau khi Huawei duyệt dịch vụ Wear Engine.", ". Available after Huawei approves Wear Engine.")
         }
         return nil
     }
@@ -182,22 +182,22 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         defer { isBusy = false }
 
         if !isAuthorized {
-            statusText = "Đang mở Huawei Health để cấp quyền..."
+            statusText = L("Đang mở Huawei Health để cấp quyền...", "Opening Huawei Health for permission...")
             let (ok, code) = await auth()
             setAuthorized(ok)
             if !ok {
-                statusText = "Chưa cấp quyền: \(WatchStatus.describe(code))"
+                statusText = L("Chưa cấp quyền: \(WatchStatus.describe(code))", "Permission not granted: \(WatchStatus.describe(code))")
                 return false
             }
         }
 
-        statusText = "Đang tìm đồng hồ..."
+        statusText = L("Đang tìm đồng hồ...", "Looking for the watch...")
         let (name, findCode) = await findWatch()
         if WatchStatus.isPermissionError(findCode) { setAuthorized(false) }
         guard let name else {
             statusText = findCode == 0
-                ? "Không thấy đồng hồ nào trong Huawei Health"
-                : "Không thấy đồng hồ: \(WatchStatus.describe(findCode))"
+                ? L("Không thấy đồng hồ nào trong Huawei Health", "No watch found in Huawei Health")
+                : L("Không thấy đồng hồ: \(WatchStatus.describe(findCode))", "Watch not found: \(WatchStatus.describe(findCode))")
             watchName = nil
             appReachable = false
             return false
@@ -218,7 +218,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
             code = await pingApp()
         }
         while code == 201 && Date() < deadline {
-            statusText = "Hãy mở GoVia trên đồng hồ (màn hình chính)..."
+            statusText = L("Hãy mở GoVia trên đồng hồ (màn hình chính)...", "Open GoVia on the watch (home screen)...")
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             code = await pingApp()
         }
@@ -259,14 +259,14 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         let coreCount = Self.routeMessageCount(messages)
         var report = WatchSendReport(sent: 0, total: messages.count, routeDelivered: false, extrasFailed: 0)
         for (index, message) in messages.enumerated() {
-            statusText = "Đang gửi \(index + 1)/\(messages.count)..."
+            statusText = L("Đang gửi \(index + 1)/\(messages.count)...", "Sending \(index + 1)/\(messages.count)...")
             let code = await sendWithRetry(message)
             if code == 0 || code == 207 {
                 report.sent += 1
             } else if index < coreCount {
                 if WatchStatus.isPermissionError(code) { setAuthorized(false) }
                 if code == 201 || code == 206 { appReachable = false }
-                statusText = "Gửi lỗi ở gói \(index + 1): \(WatchStatus.describe(code))"
+                statusText = L("Gửi lỗi ở gói \(index + 1): \(WatchStatus.describe(code))", "Sending failed at packet \(index + 1): \(WatchStatus.describe(code))")
                 throw WatchLinkError.sendFailed(code)
             } else {
                 report.extrasFailed += 1
@@ -280,12 +280,12 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         }
         if coreCount == 0 || coreCount > messages.count { report.routeDelivered = report.sent == messages.count }
         statusText = report.extrasFailed == 0
-            ? "Đã gửi lộ trình sang \(watchName ?? "đồng hồ")"
-            : "Đã gửi lộ trình, thiếu \(report.extrasFailed) gói chi tiết bản đồ"
+            ? L("Đã gửi lộ trình sang \(watchName ?? "đồng hồ")", "Route sent to \(watchName ?? "the watch")")
+            : L("Đã gửi lộ trình, thiếu \(report.extrasFailed) gói chi tiết bản đồ", "Route sent, \(report.extrasFailed) map detail packets missing")
         return report
     }
 
-    static let openHint = ". Giữ GoVia mở ở màn hình chính trên đồng hồ rồi gửi lại."
+    static var openHint: String { L(". Giữ GoVia mở ở màn hình chính trên đồng hồ rồi gửi lại.", ". Keep GoVia open on its home screen on the watch and send again.") }
 
     /// Number of messages up to and including {"t":"end"}.
     nonisolated static func routeMessageCount(_ messages: [String]) -> Int {

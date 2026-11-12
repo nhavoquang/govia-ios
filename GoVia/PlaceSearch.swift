@@ -56,7 +56,7 @@ struct PlaceSearch {
         return hits.compactMap { hit in
             guard let lat = Double(hit.lat), let lon = Double(hit.lon) else { return nil }
             let parts = hit.display_name.components(separatedBy: ", ")
-            let name = (hit.name?.isEmpty == false ? hit.name! : parts.first) ?? "Điểm không tên"
+            let name = (hit.name?.isEmpty == false ? hit.name! : parts.first) ?? L("Điểm không tên", "Unnamed place")
             let detail = parts.dropFirst().prefix(4).joined(separator: ", ")
             return Place(name: name, detail: detail, coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lon))
         }
@@ -106,7 +106,7 @@ struct PlaceSearch {
             guard feature.geometry.coordinates.count >= 2 else { return nil }
             let p = feature.properties
             let street = [p.housenumber, p.street].compactMap { $0 }.joined(separator: " ")
-            let name = p.name ?? (street.isEmpty ? "Điểm không tên" : street)
+            let name = p.name ?? (street.isEmpty ? L("Điểm không tên", "Unnamed place") : street)
             let detail = [street == name ? nil : street, p.district, p.city, p.country]
                 .compactMap { $0 }
                 .filter { !$0.isEmpty }

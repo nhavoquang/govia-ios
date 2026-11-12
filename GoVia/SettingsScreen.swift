@@ -32,7 +32,7 @@ struct SettingsScreen: View {
                     .listRowBackground(Color.clear)
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("Cài đặt")
+            .navigationTitle(L("Cài đặt", "Settings"))
         }
         .onAppear(perform: refreshNotifications)
         .onChange(of: scenePhase) { phase in
@@ -61,7 +61,7 @@ struct SettingsScreen: View {
                 if link.isBusy {
                     ProgressView()
                 } else if link.setupProblem == nil {
-                    Button(link.watchName == nil ? "Kết nối" : "Kiểm tra") {
+                    Button(link.watchName == nil ? L("Kết nối", "Connect") : L("Kiểm tra", "Check")) {
                         Task { await link.connect() }
                     }
                     .font(.subheadline.weight(.semibold))
@@ -76,9 +76,9 @@ struct SettingsScreen: View {
         Section {
             HStack(spacing: 12) {
                 IconTile(symbol: "scooter", color: Theme.teal)
-                Text("Phương tiện mặc định")
+                Text(L("Phương tiện mặc định", "Default vehicle"))
                 Spacer()
-                Picker("Phương tiện mặc định", selection: $defaultMode) {
+                Picker(L("Phương tiện mặc định", "Default vehicle"), selection: $defaultMode) {
                     ForEach(TravelMode.allCases) { mode in
                         Text(mode.label).tag(mode.rawValue)
                     }
@@ -92,21 +92,21 @@ struct SettingsScreen: View {
             HStack(spacing: 12) {
                 IconTile(symbol: "bell.badge.fill", color: .orange)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Báo rẽ bằng thông báo")
-                    Text("300 m, 60 m trước chỗ rẽ · lệch đường · đến nơi")
+                    Text(L("Báo rẽ bằng thông báo", "Turn alerts as notifications"))
+                    Text(L("300 m, 60 m trước chỗ rẽ · lệch đường · đến nơi", "300 m, 60 m before turns · off route · arrival"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
         } header: {
-            Text("Chỉ đường")
+            Text(L("Chỉ đường", "Navigation"))
         }
     }
 
     private var permissionsSection: some View {
         Section {
-            permissionRow("location.fill", .blue, "Vị trí", locationPill)
-            permissionRow("bell.fill", .red, "Thông báo", notificationPill)
+            permissionRow("location.fill", .blue, L("Vị trí", "Location"), locationPill)
+            permissionRow("bell.fill", .red, L("Thông báo", "Notifications"), notificationPill)
             permissionRow("heart.fill", .pink, "Huawei Health",
                           huaweiPill)
             Button {
@@ -116,16 +116,16 @@ struct SettingsScreen: View {
             } label: {
                 HStack(spacing: 12) {
                     IconTile(symbol: "gear", color: .gray)
-                    Text("Mở Cài đặt iPhone")
+                    Text(L("Mở Cài đặt iPhone", "Open iPhone Settings"))
                     Spacer()
                     Image(systemName: "arrow.up.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                 }
             }
             .foregroundStyle(.primary)
         } header: {
-            Text("Quyền")
+            Text(L("Quyền", "Permissions"))
         } footer: {
-            Text("Vị trí để tìm đường và báo rẽ khi khoá màn hình. Thông báo để đồng hồ rung báo rẽ.")
+            Text(L("Vị trí để tìm đường và báo rẽ khi khoá màn hình. Thông báo để đồng hồ rung báo rẽ.", "Location is used for routing and turn alerts while locked. Notifications let the watch vibrate for turns."))
         }
     }
 
@@ -133,7 +133,7 @@ struct SettingsScreen: View {
         Section {
             HStack(spacing: 12) {
                 IconTile(symbol: "location.north.line.fill", color: Theme.deep)
-                Text("Phiên bản")
+                Text(L("Phiên bản", "Version"))
                 Spacer()
                 Text(version).foregroundStyle(.secondary)
             }
@@ -141,16 +141,16 @@ struct SettingsScreen: View {
                 Link(destination: url) {
                     HStack(spacing: 12) {
                         IconTile(symbol: "hand.raised.fill", color: .indigo)
-                        Text("Chính sách quyền riêng tư").foregroundStyle(.primary)
+                        Text(L("Chính sách quyền riêng tư", "Privacy policy")).foregroundStyle(.primary)
                         Spacer()
                         Image(systemName: "arrow.up.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                     }
                 }
             }
         } header: {
-            Text("Giới thiệu")
+            Text(L("Giới thiệu", "About"))
         } footer: {
-            Text("Bản đồ © OpenStreetMap · OpenFreeMap · Tìm đường OSRM")
+            Text(L("Bản đồ © OpenStreetMap · OpenFreeMap · Tìm đường OSRM", "Map © OpenStreetMap · OpenFreeMap · Routing OSRM"))
         }
     }
 
@@ -166,23 +166,23 @@ struct SettingsScreen: View {
     }
 
     private var huaweiPill: (String, Color) {
-        link.isAuthorized ? ("Đã cho phép", Color.secondary) : ("Chưa cho phép", Color.orange)
+        link.isAuthorized ? (L("Đã cho phép", "Allowed"), Color.secondary) : (L("Chưa cho phép", "Not allowed"), Color.orange)
     }
 
     private var locationPill: (String, Color) {
         switch location.authorization {
-        case .authorizedAlways: return ("Luôn luôn", Color.secondary)
-        case .authorizedWhenInUse: return ("Khi dùng app", Color.secondary)
-        case .denied, .restricted: return ("Đã tắt", Color.red)
-        default: return ("Chưa hỏi", Color.orange)
+        case .authorizedAlways: return (L("Luôn luôn", "Always"), Color.secondary)
+        case .authorizedWhenInUse: return (L("Khi dùng app", "While using"), Color.secondary)
+        case .denied, .restricted: return (L("Đã tắt", "Off"), Color.red)
+        default: return (L("Chưa hỏi", "Not asked"), Color.orange)
         }
     }
 
     private var notificationPill: (String, Color) {
         switch notificationStatus {
-        case .authorized, .provisional, .ephemeral: return ("Đã cho phép", Color.secondary)
-        case .denied: return ("Đã tắt", Color.red)
-        default: return ("Chưa hỏi", Color.orange)
+        case .authorized, .provisional, .ephemeral: return (L("Đã cho phép", "Allowed"), Color.secondary)
+        case .denied: return (L("Đã tắt", "Off"), Color.red)
+        default: return (L("Chưa hỏi", "Not asked"), Color.orange)
         }
     }
 
@@ -203,9 +203,9 @@ struct WatchSettingsSection: View {
         Section {
             HStack(spacing: 12) {
                 IconTile(symbol: "circle.lefthalf.filled")
-                Text("Bản đồ")
+                Text(L("Bản đồ", "Map"))
                 Spacer()
-                Picker("Bản đồ", selection: $settings.theme) {
+                Picker(L("Bản đồ", "Map"), selection: $settings.theme) {
                     ForEach(WatchSettings.MapTheme.allCases) { Text($0.label).tag($0) }
                 }
                 .labelsHidden()
@@ -214,9 +214,9 @@ struct WatchSettingsSection: View {
             }
             HStack(spacing: 12) {
                 IconTile(symbol: "plus.magnifyingglass")
-                Text("Thu phóng")
+                Text(L("Thu phóng", "Zoom"))
                 Spacer()
-                Picker("Thu phóng", selection: $settings.zoom) {
+                Picker(L("Thu phóng", "Zoom"), selection: $settings.zoom) {
                     ForEach(WatchSettings.Zoom.allCases) { Text($0.label).tag($0) }
                 }
                 .labelsHidden()
@@ -226,25 +226,25 @@ struct WatchSettingsSection: View {
             Toggle(isOn: $settings.autoStart) {
                 HStack(spacing: 12) {
                     IconTile(symbol: "play.fill")
-                    Text("Tự bắt đầu khi nhận lộ trình")
+                    Text(L("Tự bắt đầu khi nhận lộ trình", "Start when a route arrives"))
                 }
             }
             Toggle(isOn: $settings.vibrate) {
                 HStack(spacing: 12) {
                     IconTile(symbol: "iphone.radiowaves.left.and.right")
-                    Text("Rung trước chỗ rẽ")
+                    Text(L("Rung trước chỗ rẽ", "Vibrate before turns"))
                 }
             }
             Toggle(isOn: $settings.keepScreenOn) {
                 HStack(spacing: 12) {
                     IconTile(symbol: "sun.max.fill")
-                    Text("Giữ màn hình sáng khi chỉ đường")
+                    Text(L("Giữ màn hình sáng khi chỉ đường", "Keep screen on while navigating"))
                 }
             }
         } header: {
-            Text("Trên đồng hồ")
+            Text(L("Trên đồng hồ", "On the watch"))
         } footer: {
-            Text("Được gửi sang đồng hồ cùng lộ trình khi bạn bấm \"Gửi lên đồng hồ\". Bản đồ sáng tốn pin hơn bản đồ tối.")
+            Text(L("Được gửi sang đồng hồ cùng lộ trình khi bạn bấm \"Gửi lên đồng hồ\". Bản đồ sáng tốn pin hơn bản đồ tối.", "Sent to the watch with the route when you tap \"Send to watch\". The light map uses more battery than the dark one."))
         }
         .tint(Theme.teal)
     }
