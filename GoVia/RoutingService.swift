@@ -64,15 +64,43 @@ enum RoutingError: LocalizedError {
 struct RoutingService {
     var baseURL = URL(string: "https://routing.openstreetmap.de")!
 
+    /// `heading` (degrees, 0 = north) is the direction the rider is moving. When given, OSRM must
+    /// start on a road going that way, so a reroute continues ahead instead of asking for a U-turn.
+    /// If no road fits that heading, the route is asked again without it.
     func route(from start: CLLocationCoordinate2D,
                to end: CLLocationCoordinate2D,
-               mode: TravelMode) async throws -> RouteResult {
+               mode: TravelMode,
+               heading: Double? = nil) async throws -> RouteResult {
+        if let heading {
+            do {
+                return try await fetch(Self.url(base: baseURL, from: start, to: end, mode: mode, heading: heading))
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as URLError {
+                throw error   // network problem: asking again without heading will not help
+            } catch {
+                // NoSegment / NoRoute with that heading: fall through.
+            }
+        }
+        return try await fetch(Self.url(base: baseURL, from: start, to: end, mode: mode, heading: nil))
+    }
+
+    static func url(base: URL, from start: CLLocationCoordinate2D, to end: CLLocationCoordinate2D,
+                    mode: TravelMode, heading: Double?) -> URL? {
         let coords = String(format: "%.6f,%.6f;%.6f,%.6f",
                             start.longitude, start.latitude, end.longitude, end.latitude)
-        let path = "\(baseURL.absoluteString)/routed-\(mode.osrmProfile)/route/v1/driving/\(coords)"
-        guard let url = URL(string: path + "?overview=full&geometries=geojson&steps=true") else {
-            throw RoutingError.noRoute
+        var query = "?overview=full&geometries=geojson&steps=true"
+        if let heading, heading.isFinite {
+            let h = (Int(heading.rounded()) % 360 + 360) % 360
+            // ±60° around the heading for the start, any direction at the destination;
+            // snap the start within 40 m so a GPS fix beside the road still finds it.
+            query += "&bearings=\(h),60;&radiuses=40;unlimited"
         }
+        return URL(string: "\(base.absoluteString)/routed-\(mode.osrmProfile)/route/v1/driving/\(coords)" + query)
+    }
+
+    private func fetch(_ url: URL?) async throws -> RouteResult {
+        guard let url else { throw RoutingError.noRoute }
         var request = URLRequest(url: url)
         request.setValue(HTTP.userAgent, forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 20

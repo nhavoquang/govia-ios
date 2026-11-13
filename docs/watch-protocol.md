@@ -10,7 +10,8 @@ Coordinates are integer metres relative to the origin `o` (the route start): x p
 | `turns` | `k` chunk index, `d` list of `[direction, metres, at, "street"]` | `direction`: left, right, sharp_left, sharp_right, straight, uturn, arrive. Drive `metres` from the previous turn, then turn onto `street`. `at` is the index into the route points. |
 | `route` | `k`, `p` flat list `x,y,x,y,...` | Route polyline; chunks are joined in `k` order. |
 | `roads` | `k`, `r` list of `[class, x,y, x,y, ...]` | Surrounding roads; class 1 = major, 0 = minor. A long road may arrive as several overlapping pieces. |
-| `reroute` (watch → phone) | `id`, `at` [lat, lon] | The watch is off the route; the phone should compute a new route from `at` and send it again. |
+| `reroute` (watch → phone) | `id`, `at` [lat, lon], optional `h` (heading °, 0 = north), `v` (m/s) | The watch is off the route (sent at once, then at most every 25 s). The phone computes a new route from `at` that starts in direction `h` (OSRM `bearings`, ±60°), and sends it. Requests for an older `id`, or repeats while a reroute is still running, are ignored. |
+| `ended` (watch → phone) | `id` | The user stopped navigation on the watch; the phone stops its background GPS. |
 | `ack` (watch → phone) | `id` | The watch received the whole route. |
 | `started` (watch → phone) | `id` | The user started navigation on the watch. |
 | `arrived` (watch → phone) | `id` | The watch reached the destination. |

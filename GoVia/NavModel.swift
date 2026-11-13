@@ -34,14 +34,31 @@ final class NavModel: ObservableObject {
     let guidance = PhoneGuidance()
     private let preview = PreviewWatchLink()
     private var routeTask: Task<Void, Never>?
-    private var routeCounter = 0
+    /// Route ids keep counting across app launches, so the watch never sees an id twice.
+    private var routeCounter = UserDefaults.standard.integer(forKey: "routeCounter") {
+        didSet { UserDefaults.standard.set(routeCounter, forKey: "routeCounter") }
+    }
+    /// Keeps the app alive in the background while the watch navigates, so reroutes get answered.
+    private let keepAlive = WatchKeepAlive()
+    /// True between the watch's "started" and its "arrived" / "ended".
+    private(set) var watchNavigating = false
+    private var rerouteGate = RerouteGate()
+    /// Map detail of the last route; a reroute reuses it if Overpass is slow, so the new route is not delayed.
+    private var lastFeatures = MapFeatures()
+    /// A send that was asked for while another one was running; sent as soon as that one ends.
+    private var pendingSend = false
 
     init() {
         watchLink.onMessage = { [weak self] text in
             self?.handleWatchMessage(text)
         }
         guidance.onReroute = { [weak self] location in
-            self?.recalculate(from: location)
+            guard let self else { return }
+            guard self.rerouteGate.shouldStart(routeId: nil, currentId: self.routeCounter,
+                                               busy: self.isRouting || self.isSending, now: Date()) else { return }
+            let heading = location.course >= 0 && location.speed > 1 ? location.course : nil
+            // While the watch navigates, it gets the new route too, so phone and watch agree.
+            self.recalculate(from: location, thenSend: self.watchNavigating, heading: heading, isReroute: true)
         }
     }
 
@@ -61,13 +78,36 @@ final class NavModel: ObservableObject {
             if !isSending { sendStatus = L("Đồng hồ đã nhận đủ lộ trình.", "The watch received the whole route.") }
         case "started":
             sendStatus = L("Đồng hồ đang chỉ đường.", "The watch is navigating.")
+            watchNavigating = true
+            keepAlive.start(expectedSeconds: route?.duration ?? 3600)
+            ActiveTrip.save(destination: destination, name: destinationName, mode: mode)
         case "arrived":
             sendStatus = L("Đồng hồ báo đã đến nơi.", "The watch says you have arrived.")
+            endWatchTrip()
+        case "ended":
+            sendStatus = L("Đã dừng chỉ đường trên đồng hồ.", "Navigation stopped on the watch.")
+            endWatchTrip()
         case "reroute":
-            guard let at = object["at"] as? [Double], at.count == 2, destination != nil else { return }
+            guard let at = object["at"] as? [Double], at.count == 2,
+                  at[0].isFinite, at[1].isFinite, abs(at[0]) <= 90, abs(at[1]) <= 180 else { return }
+            // iOS may have closed the app during the trip: pick the destination up again.
+            if destination == nil, let trip = ActiveTrip.load() {
+                destination = trip.destination
+                destinationName = trip.name
+                mode = trip.mode
+            }
+            guard destination != nil else { return }
+            let id = object["id"] as? Int
+            guard rerouteGate.shouldStart(routeId: id, currentId: routeCounter,
+                                          busy: isRouting || isSending, now: Date()) else { return }
+            if !watchNavigating {
+                watchNavigating = true
+                keepAlive.start(expectedSeconds: route?.duration ?? 3600)
+            }
+            let heading = (object["h"] as? Double).flatMap { $0.isFinite ? $0 : nil }
             let here = CLLocation(latitude: at[0], longitude: at[1])
             sendStatus = L("Đồng hồ báo lệch đường, đang tìm đường mới...", "The watch is off route, finding a new route...")
-            recalculate(from: here, thenSend: true)
+            recalculate(from: here, thenSend: true, heading: heading, isReroute: true)
         default:
             break
         }
@@ -159,8 +199,15 @@ final class NavModel: ObservableObject {
         guidance.start(route: route, destinationName: destinationName)
     }
 
+    private func endWatchTrip() {
+        watchNavigating = false
+        keepAlive.stop()
+        ActiveTrip.clear()
+    }
+
     func clear() {
         guidance.stop()
+        endWatchTrip()
         routeTask?.cancel()
         destination = nil
         destinationName = ""
@@ -173,7 +220,10 @@ final class NavModel: ObservableObject {
         results = []
     }
 
-    func recalculate(from location: CLLocation?, thenSend: Bool = false) {
+    /// `heading`: the rider's direction (degrees) so a reroute keeps going ahead.
+    /// `isReroute`: off route mid-trip; retries on network errors and does not wait long for map detail.
+    func recalculate(from location: CLLocation?, thenSend: Bool = false,
+                     heading: Double? = nil, isReroute: Bool = false) {
         guard let destination else { return }
         guard let start = startPoint(location, destination: destination) else {
             route = nil
@@ -186,12 +236,13 @@ final class NavModel: ObservableObject {
         routeTask?.cancel()
         isRouting = true
         errorText = nil
-        sendStatus = nil
+        if !isReroute { sendStatus = nil }   // keep "the watch is off route, finding a new route..."
         watchRoute = nil
 
         routeTask = Task {
             do {
-                let result = try await routing.route(from: start, to: destination, mode: mode)
+                let result = try await routeWithRetry(from: start, to: destination, mode: mode,
+                                                      heading: heading, attempts: isReroute ? 3 : 1)
                 if Task.isCancelled { return }
                 route = result
                 routeVersion += 1
@@ -208,8 +259,15 @@ final class NavModel: ObservableObject {
                     return packed
                 }
                 watchRoute = pack(MapFeatures())
-                let features = (try? await roadsService.features(along: result.coordinates)) ?? MapFeatures()
+                let features: MapFeatures
+                if isReroute {
+                    // The rider is waiting off route: give Overpass a few seconds, else reuse the last map.
+                    features = await featuresQuickly(along: result.coordinates, seconds: 6) ?? lastFeatures
+                } else {
+                    features = (try? await roadsService.features(along: result.coordinates)) ?? MapFeatures()
+                }
                 if Task.isCancelled { return }
+                if !features.roads.isEmpty { lastFeatures = features }
                 if !features.roads.isEmpty || !features.water.isEmpty, let full = pack(features) {
                     watchRoute = full
                 }
@@ -220,12 +278,49 @@ final class NavModel: ObservableObject {
                 if Task.isCancelled { return }
                 isRouting = false
                 errorText = error.localizedDescription
+                if isReroute {
+                    sendStatus = L("Chưa tìm được đường mới (\(error.localizedDescription)). Đồng hồ vẫn chỉ đường quay lại tuyến cũ và sẽ hỏi lại.",
+                                   "No new route yet (\(error.localizedDescription)). The watch keeps guiding you back to the route and will ask again.")
+                }
             }
+        }
+    }
+
+    /// Network errors are retried (the rider may be in a dead spot); a wrong route answer is not.
+    private func routeWithRetry(from start: CLLocationCoordinate2D, to end: CLLocationCoordinate2D,
+                                mode: TravelMode, heading: Double?, attempts: Int) async throws -> RouteResult {
+        var attempt = 1
+        while true {
+            do {
+                return try await routing.route(from: start, to: end, mode: mode, heading: heading)
+            } catch is URLError where attempt < attempts {
+                attempt += 1
+                try await Task.sleep(nanoseconds: 4_000_000_000)
+            }
+        }
+    }
+
+    private func featuresQuickly(along coordinates: [CLLocationCoordinate2D], seconds: Double) async -> MapFeatures? {
+        let service = roadsService
+        return await withTaskGroup(of: MapFeatures?.self) { group in
+            group.addTask { try? await service.features(along: coordinates) }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
         }
     }
 
     func sendToWatch() {
         guard let watchRoute else { return }
+        // Two sends at once would interleave their packets on the watch and break both routes.
+        if isSending {
+            pendingSend = true
+            return
+        }
         routeCounter += 1
         let routeId = routeCounter
         // Settings go first so the watch applies the theme and zoom before drawing the route.
@@ -258,6 +353,10 @@ final class NavModel: ObservableObject {
                 sendStatus = L("Gửi thất bại: \(error.localizedDescription)", "Sending failed: \(error.localizedDescription)")
             }
             isSending = false
+            if pendingSend {
+                pendingSend = false
+                sendToWatch()
+            }
         }
     }
 
@@ -301,5 +400,52 @@ final class NavModel: ObservableObject {
         let minutes = max(1, Int((seconds / 60).rounded()))
         if minutes < 60 { return L("\(minutes) phút", "\(minutes) min") }
         return L("\(minutes / 60) giờ \(minutes % 60) phút", "\(minutes / 60) h \(minutes % 60) min")
+    }
+}
+
+/// Decides whether a reroute request starts a new route calculation.
+struct RerouteGate {
+    /// While a reroute is still running, new requests are ignored for this long.
+    var busyInterval: TimeInterval = 20
+    private(set) var lastStart: Date?
+
+    /// `routeId` is the route the watch is on; an older id than the last one sent is stale.
+    mutating func shouldStart(routeId: Int?, currentId: Int, busy: Bool, now: Date) -> Bool {
+        if let routeId, routeId < currentId { return false }
+        if busy, let lastStart, now.timeIntervalSince(lastStart) < busyInterval { return false }
+        lastStart = now
+        return true
+    }
+}
+
+/// The trip the watch is navigating, saved so a reroute can still be answered after iOS restarted the app.
+struct ActiveTrip {
+    var destination: CLLocationCoordinate2D
+    var name: String
+    var mode: TravelMode
+
+    private static let key = "activeTrip"
+    /// Older than this, the trip is surely over.
+    static let maxAge: TimeInterval = 6 * 3600
+
+    static func save(destination: CLLocationCoordinate2D?, name: String, mode: TravelMode,
+                     defaults: UserDefaults = .standard, now: Date = Date()) {
+        guard let destination else { return }
+        defaults.set(["lat": destination.latitude, "lon": destination.longitude, "name": name,
+                      "mode": mode.rawValue, "at": now.timeIntervalSince1970], forKey: key)
+    }
+
+    static func load(defaults: UserDefaults = .standard, now: Date = Date()) -> ActiveTrip? {
+        guard let d = defaults.dictionary(forKey: key),
+              let lat = d["lat"] as? Double, let lon = d["lon"] as? Double,
+              let at = d["at"] as? Double, now.timeIntervalSince1970 - at < maxAge
+        else { return nil }
+        return ActiveTrip(destination: CLLocationCoordinate2D(latitude: lat, longitude: lon),
+                          name: d["name"] as? String ?? "",
+                          mode: TravelMode(rawValue: d["mode"] as? String ?? "") ?? .moto)
+    }
+
+    static func clear(defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: key)
     }
 }
