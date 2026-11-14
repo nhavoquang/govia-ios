@@ -108,18 +108,7 @@ enum WatchPacker {
             turns[turns.count - 1].at = max(0, routeInts.count - 1)
         }
 
-        // Bigger roads first, until the point budget is used.
-        var watchRoads: [WatchRoute.Road] = []
-        var budget = maxRoadPoints
-        let ordered = roads.sorted { $0.cls > $1.cls }
-        for road in ordered {
-            let pts = road.points.map { project($0, origin: origin) }
-            let idx = simplifyIndices(pts, tolerance: 8)
-            guard idx.count >= 2, idx.count <= budget else { continue }
-            budget -= idx.count
-            watchRoads.append(WatchRoute.Road(cls: road.cls,
-                                              points: idx.map { [Int(pts[$0].0.rounded()), Int(pts[$0].1.rounded())] }))
-        }
+        let (watchRoads, keptRoads) = fitRoads(roads, origin: origin)
 
         return WatchRoute(origin: origin,
                           totalMeters: Int(route.distance.rounded()),
@@ -127,7 +116,8 @@ enum WatchPacker {
                           route: routeInts,
                           turns: turns,
                           roads: watchRoads,
-                          names: labels(for: ordered, origin: origin, route: simple),
+                          // Names only for roads the watch will draw, so no name floats over an empty spot.
+                          names: labels(for: keptRoads, origin: origin, route: simple),
                           water: water(features.water, origin: origin, around: simple),
                           green: water(features.green, origin: origin, around: simple, margin: 250, maxPoints: maxGreenPoints),
                           places: places(features.places, origin: origin, route: simple),
@@ -218,6 +208,25 @@ enum WatchPacker {
         return out
     }
 
+    /// Bigger roads first, until the point budget is used. Returns the packed roads and the source
+    /// roads that made it in (labels must only use these).
+    static func fitRoads(_ roads: [RoadLine], origin: CLLocationCoordinate2D,
+                         budget maxPoints: Int = maxRoadPoints) -> ([WatchRoute.Road], [RoadLine]) {
+        var packed: [WatchRoute.Road] = []
+        var kept: [RoadLine] = []
+        var budget = maxPoints
+        for road in roads.sorted(by: { $0.cls > $1.cls }) {
+            let pts = road.points.map { project($0, origin: origin) }
+            let idx = simplifyIndices(pts, tolerance: 8)
+            guard idx.count >= 2, idx.count <= budget else { continue }
+            budget -= idx.count
+            packed.append(WatchRoute.Road(cls: road.cls,
+                                          points: idx.map { [Int(pts[$0].0.rounded()), Int(pts[$0].1.rounded())] }))
+            kept.append(road)
+        }
+        return (packed, kept)
+    }
+
     /// Street-name stretches: every ~450 m along each named street (ways with the same name joined), a ~400 m piece of its line
     /// (at least 300 m from another label with the same name). Bigger roads win when over budget.
     static func labels(for roads: [RoadLine], origin: CLLocationCoordinate2D, route: [(Double, Double)]) -> [WatchRoute.Label] {
@@ -235,18 +244,38 @@ enum WatchPacker {
             let total = cumulative.last ?? 0
             guard total >= 35 else { continue }
             let window = min(400.0, total)
-            var start = max(0, (total.truncatingRemainder(dividingBy: 450) - window) / 2)
-            while start + window <= total + 0.1 {
+            // Centre the first stretch where the street comes closest to the route (that is where the
+            // watch looks), then repeat every 450 m both ways.
+            var nearest = 0.0, nearestD = Double.greatestFiniteMagnitude
+            for (i, p) in pts.enumerated() {
+                var d = Double.greatestFiniteMagnitude
+                for j in 1..<max(2, route.count) where j < route.count { d = min(d, segmentDistance(p, route[j - 1], route[j])) }
+                if d < nearestD { nearestD = d; nearest = cumulative[i] }
+            }
+            let first = min(max(0, nearest - window / 2), total - window)
+            var starts: [Double] = [first]
+            var a = first - 450
+            while a >= -window / 2 { starts.append(max(0, a)); a -= 450 }
+            a = first + 450
+            while a + window / 2 <= total { starts.append(min(a, total - window)); a += 450 }
+            for start in starts {
                 let piece = slice(pts, cumulative, from: start, to: start + window)
-                start += 450
                 guard piece.count >= 2 else { continue }
                 let mid = piece[piece.count / 2]
                 if centres.contains(where: { $0.0 == name && hypot($0.1 - mid.0, $0.2 - mid.1) < 300 }) { continue }
                 centres.append((name, mid.0, mid.1))
+                // At most 10 points, but always the WHOLE stretch: loosen the simplification instead of cutting it short.
                 var idx = simplifyIndices(piece, tolerance: 4)
-                if idx.count > 10 { idx = simplifyIndices(piece, tolerance: 10) }
+                var tolerance = 8.0
+                while idx.count > 10 && tolerance <= 64 {
+                    idx = simplifyIndices(piece, tolerance: tolerance)
+                    tolerance *= 2
+                }
+                if idx.count > 10 {
+                    idx = (0..<10).map { idx[$0 * (idx.count - 1) / 9] }
+                }
                 out.append(WatchRoute.Label(name: name, cls: road.cls,
-                                            path: idx.prefix(10).map { [Int(piece[$0].0.rounded()), Int(piece[$0].1.rounded())] }))
+                                            path: idx.map { [Int(piece[$0].0.rounded()), Int(piece[$0].1.rounded())] }))
             }
         }
         // Closest to the route first (that is where the watch looks), bigger roads break ties:

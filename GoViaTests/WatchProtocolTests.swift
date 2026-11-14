@@ -288,4 +288,23 @@ final class WatchProtocolTests: XCTestCase {
         XCTAssertEqual(parsed.name, "Hồ Hoàn Kiếm")
         XCTAssertEqual(SharedLink.queries(name: "", lines: ["TOXIC City, 62-63 Trần Văn Trứ, Hòa Cường, Đà Nẵng 550000"], extra: nil).first, "TOXIC City")
     }
+
+    /// A name must never be sent for a road that did not fit in the road budget (it would float on an empty map).
+    func testNamesOnlyForRoadsThatAreDrawn() {
+        let origin = CLLocationCoordinate2D(latitude: 21.03, longitude: 105.85)
+        func line(_ lat: Double, cls: Int, name: String) -> RoadLine {
+            RoadLine(cls: cls, name: name, points: (0..<40).map {
+                // Zigzag so simplification keeps many points.
+                CLLocationCoordinate2D(latitude: lat + ($0 % 2 == 0 ? 0 : 0.0003), longitude: 105.85 + Double($0) * 0.0002)
+            })
+        }
+        let big = line(21.030, cls: 3, name: "Tràng Tiền")
+        let small = line(21.034, cls: 0, name: "Ngõ Nhỏ")
+        let (packed, kept) = WatchPacker.fitRoads([small, big], origin: origin, budget: 45)
+        XCTAssertEqual(packed.count, 1)
+        XCTAssertEqual(kept.map { $0.name }, ["Tràng Tiền"])
+        let names = WatchPacker.labels(for: kept, origin: origin, route: [(0, 0), (500, 0)]).map { $0.name }
+        XCTAssertFalse(names.contains("Ngõ Nhỏ"))
+        XCTAssertTrue(names.contains("Tràng Tiền"))
+    }
 }
