@@ -214,6 +214,9 @@ final class PhoneGuidance: NSObject, ObservableObject {
 
     /// Called when the rider left the route; the owner computes a new route and calls `replace`.
     var onReroute: ((CLLocation) -> Void)?
+    /// True while the GoVia watch app navigates: it already vibrates for each turn, and Huawei Health
+    /// would mirror these notifications to the watch too (double buzz, pop-ups over the map).
+    var suppressNotifications = false
 
     private let manager = CLLocationManager()
     private var tracker: GuidanceTracker?
@@ -273,7 +276,7 @@ final class PhoneGuidance: NSObject, ObservableObject {
         self.tracker = tracker
         for event in events {
             let text = tracker.text(for: event, destinationName: destinationName)
-            post(title: text.title, body: text.body)
+            if !suppressNotifications { post(title: text.title, body: text.body) }
             if event == .offRoute { onReroute?(location) }
             if event == .arrived {
                 statusLine = L("Đã đến nơi", "Arrived")

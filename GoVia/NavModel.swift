@@ -41,7 +41,9 @@ final class NavModel: ObservableObject {
     /// Keeps the app alive in the background while the watch navigates, so reroutes get answered.
     private let keepAlive = WatchKeepAlive()
     /// True between the watch's "started" and its "arrived" / "ended".
-    private(set) var watchNavigating = false
+    private(set) var watchNavigating = false {
+        didSet { guidance.suppressNotifications = watchNavigating }
+    }
     private var rerouteGate = RerouteGate()
     /// Map detail of the last route; a reroute reuses it if Overpass is slow, so the new route is not delayed.
     private var lastFeatures = MapFeatures()
