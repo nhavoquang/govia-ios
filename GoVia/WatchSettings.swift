@@ -84,7 +84,7 @@ final class WatchSettings: ObservableObject {
         defaults.set(false, forKey: "watch.needsSync")
     }
 
-    /// {"t":"cfg","as":1,"vb":1,"ks":1,"zm":0,"th":"dark","lg":"vi","ck":1,"cr":[780,56],"cc":[700,200]};
+    /// {"t":"cfg","as":1,"vb":1,"ks":1,"zm":0,"th":"dark","lg":"vi","ck":1,"cr":[775,46],"cc":[700,200]};
     /// see docs/watch-protocol.md. `cr` / `cc`: clock centre on rectangular / round faces, in ‰ of width and height.
     var message: String {
         func permille(_ p: CGPoint) -> String { "[\(Int((p.x * 1000).rounded())),\(Int((p.y * 1000).rounded()))]" }

@@ -16,7 +16,7 @@ enum ClockZone {
     static let stripStart: CGFloat = 0.66
 
     static func defaultPoint(_ shape: WatchSettings.FaceShape) -> CGPoint {
-        shape == .rectangle ? CGPoint(x: 0.78, y: 0.056) : CGPoint(x: 0.70, y: 0.20)
+        shape == .rectangle ? CGPoint(x: 0.775, y: 0.046) : CGPoint(x: 0.70, y: 0.20)
     }
 
     /// The strip, as fractions of the screen, that the pill may cover.
@@ -24,51 +24,43 @@ enum ClockZone {
         CGRect(x: stripStart, y: 0, width: 1 - stripStart, height: 1)
     }
 
-    /// Moves a wanted centre (fractions of the screen) to the nearest place where the whole pill is
-    /// inside the strip and the face. Keeps the height the finger chose whenever it can.
+    /// Moves a wanted centre (fractions of the screen) to where the watch will really draw it.
+    /// Same steps as the watch (docs/route-format.md in the watch repo): keep it in the right-hand
+    /// strip above the bottom panel, slide left then towards the middle until the whole pill is
+    /// inside the face, and drop it below the status label if it would cover it.
     static func clamp(_ wanted: CGPoint, shape: WatchSettings.FaceShape) -> CGPoint {
         let size = screen(shape)
-        let hw = pill.width / 2, hh = pill.height / 2
-        let minX = stripStart * size.width + hw, maxX = size.width - margin - hw
-        let minY = margin + hh, maxY = size.height - margin - hh
-        var x = min(max(wanted.x * size.width, minX), maxX)
-        var y = min(max(wanted.y * size.height, minY), maxY)
-
-        if !fits(CGPoint(x: x, y: y), shape: shape) {
-            // Slide left inside the strip first (keeps the chosen height)…
-            var found = false
-            var tx = x
-            while tx > minX {
-                tx -= 1
-                if fits(CGPoint(x: tx, y: y), shape: shape) { x = tx; found = true; break }
+        let w = size.width, h = size.height
+        let minX = (stripStart * w).rounded() + 38, maxX = w - 44
+        let minY: CGFloat = 21, maxY = h - (0.3 * h).rounded() - 19
+        var x = min(max((wanted.x * w).rounded(), minX), maxX)
+        var y = min(max((wanted.y * h).rounded(), minY), maxY)
+        let mid = (h / 2).rounded()
+        for _ in 0..<2 {
+            while !fits(CGPoint(x: x, y: y), shape: shape) && x > minX { x = max(minX, x - 2) }
+            while !fits(CGPoint(x: x, y: y), shape: shape) && y != mid {
+                y = y < mid ? min(mid, y + 2) : max(mid, y - 2)
             }
-            // …else move towards the vertical middle until it fits.
-            if !found {
-                x = minX
-                let mid = size.height / 2
-                while !fits(CGPoint(x: x, y: y), shape: shape) && abs(y - mid) > 1 {
-                    y += y < mid ? 1 : -1
-                }
-            }
+            // Status label ("Lệch đường…") band: y 38–66, up to W/2 + 135.
+            if y - 15 < 66 && y + 15 > 38 && x - 38 < w / 2 + 135 { y = 85 }
         }
-        return CGPoint(x: x / size.width, y: y / size.height)
+        return CGPoint(x: x / w, y: y / h)
     }
 
-    /// True when every corner of the pill centred at `c` (watch pixels) is inside the face.
+    /// True when the pill's rounded outline centred at `c` (watch pixels) is inside the face.
     static func fits(_ c: CGPoint, shape: WatchSettings.FaceShape) -> Bool {
         let size = screen(shape)
-        let hw = pill.width / 2, hh = pill.height / 2
-        let corners = [CGPoint(x: c.x - hw, y: c.y - hh), CGPoint(x: c.x + hw, y: c.y - hh),
-                       CGPoint(x: c.x - hw, y: c.y + hh), CGPoint(x: c.x + hw, y: c.y + hh)]
+        let offsets: [(CGFloat, CGFloat)] = [(38, 0), (-38, 0), (34, 11), (34, -11), (-34, 11), (-34, -11),
+                                             (23, 15), (23, -15), (-23, 15), (-23, -15), (0, 15), (0, -15)]
+        let points = offsets.map { CGPoint(x: c.x + $0.0, y: c.y + $0.1) }
         switch shape {
         case .round:
             let r = size.width / 2 - margin
-            return corners.allSatisfy { hypot($0.x - size.width / 2, $0.y - size.height / 2) <= r }
+            return points.allSatisfy { hypot($0.x - size.width / 2, $0.y - size.height / 2) <= r }
         case .rectangle:
             let r = size.width * 0.18   // corner radius of the Fit screen
-            return corners.allSatisfy { p in
+            return points.allSatisfy { p in
                 guard p.x >= margin, p.x <= size.width - margin, p.y >= margin, p.y <= size.height - margin else { return false }
-                // Inside a rounded corner region: check the distance to that corner's arc centre.
                 let cx = p.x < r ? r : (p.x > size.width - r ? size.width - r : p.x)
                 let cy = p.y < r ? r : (p.y > size.height - r ? size.height - r : p.y)
                 return hypot(p.x - cx, p.y - cy) <= r - margin

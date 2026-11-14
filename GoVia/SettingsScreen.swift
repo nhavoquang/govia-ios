@@ -160,7 +160,22 @@ struct SettingsScreen: View {
                 Spacer()
                 Text(version).foregroundStyle(.secondary)
             }
-            if let url = URL(string: "https://github.com/voquangnha1998/FitNav-iOS/blob/main/docs/privacy-policy.md") {
+            // Opens the Telegram app when installed, otherwise the web page.
+            if let url = URL(string: "https://t.me/goviasupport") {
+                Link(destination: url) {
+                    HStack(spacing: 12) {
+                        IconTile(symbol: "paperplane.fill", color: .blue)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L("Nhóm hỗ trợ Telegram", "Telegram support group")).foregroundStyle(.primary)
+                            Text(L("Hỏi đáp, báo lỗi, góp ý", "Questions, bug reports, feedback"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "arrow.up.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                    }
+                }
+            }
+            if let url = URL(string: "https://govia-web.vercel.app/privacy") {
                 Link(destination: url) {
                     HStack(spacing: 12) {
                         IconTile(symbol: "hand.raised.fill", color: .indigo)

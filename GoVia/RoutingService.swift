@@ -193,5 +193,5 @@ private struct OSRMResponse: Decodable {
 
 enum HTTP {
     /// Public OSM services ask for an identifying User-Agent.
-    static let userAgent = "GoVia-iOS/1.0 (+https://github.com/voquangnha1998/FitNav-iOS)"
+    static let userAgent = "GoVia-iOS/1.0 (+https://govia-web.vercel.app)"
 }

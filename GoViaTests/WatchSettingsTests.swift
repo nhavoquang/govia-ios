@@ -19,7 +19,7 @@ final class WatchSettingsTests: XCTestCase {
         XCTAssertEqual(object["as"] as? Int, 1)
         XCTAssertEqual(object["ks"] as? Int, 1)
         XCTAssertEqual(object["ck"] as? Int, 1)
-        XCTAssertEqual(object["cr"] as? [Int], [780, 56])
+        XCTAssertEqual(object["cr"] as? [Int], [775, 46])
         XCTAssertEqual(object["cc"] as? [Int], [700, 200])
         XCTAssertTrue(settings.needsSync)
         settings.clockRect = CGPoint(x: 0.75, y: 0.5)
