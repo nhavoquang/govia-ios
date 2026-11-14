@@ -69,7 +69,7 @@ The watch ignores any type it does not know, so older watch builds keep working.
 
 ## Watch settings (`cfg`)
 
-`{"t":"cfg","as":1,"vb":1,"ks":1,"zm":0,"th":"dark","lg":"vi"}` carries the watch app's settings, which are edited on the iPhone:
+`{"t":"cfg","as":1,"vb":1,"ks":1,"zm":0,"th":"dark","lg":"vi","ck":1,"cr":[780,56],"cc":[700,200]}` carries the watch app's settings, which are edited on the iPhone:
 
 - `as`: start navigating automatically when a route arrives (1/0).
 - `vb`: vibrate before turns (1/0).
@@ -77,5 +77,7 @@ The watch ignores any type it does not know, so older watch builds keep working.
 - `zm`: map zoom, 0 = near, 1 = medium, 2 = far.
 - `th`: map theme, `dark` or `light`.
 - `lg`: language chosen in the iPhone app, `vi` or `en`. The watch uses it instead of its system language once received.
+- `ck`: show the time of day on the navigation screen (1) or not (0).
+- `cr`, `cc`: centre of the 76 × 30 px time pill on rectangular / round faces, in ‰ of screen width and height, dragged by the user in the iPhone settings. The watch uses the one for its shape and clamps it so the whole pill stays in the right-hand strip (x ≥ 0.66 W) inside the face (6 px margin; rect corner radius 0.18 W). Defaults `[780,56]` and `[700,200]`.
 
 The phone sends it as the first message of every route, before `start`. The watch stores the values and applies them right away. Watches that do not know `cfg` ignore it.

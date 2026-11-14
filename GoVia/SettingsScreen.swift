@@ -246,6 +246,15 @@ struct WatchSettingsSection: View {
                 .pickerStyle(.segmented)
                 .frame(width: 160)
             }
+            Toggle(isOn: $settings.showClock) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "clock")
+                    Text(L("Hiện giờ khi chỉ đường", "Show the time while navigating"))
+                }
+            }
+            if settings.showClock {
+                ClockPositionPicker(settings: settings)
+            }
             Toggle(isOn: $settings.autoStart) {
                 HStack(spacing: 12) {
                     IconTile(symbol: "play.fill")

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Watch app settings, edited on the iPhone and sent to the watch as {"t":"cfg",...}.
@@ -22,6 +23,19 @@ final class WatchSettings: ObservableObject {
         var label: String { self == .dark ? L("Tối", "Dark") : L("Sáng", "Light") }
     }
 
+    /// Shape used only to draw the preview on the phone.
+    enum FaceShape: String, CaseIterable, Identifiable {
+        case rectangle, round
+        var id: String { rawValue }
+        var label: String { self == .rectangle ? L("Mặt vuông", "Square face") : L("Mặt tròn", "Round face") }
+    }
+
+    @Published var showClock: Bool { didSet { save() } }
+    /// Centre of the time pill on each face shape, as fractions of the screen (dragged in Settings).
+    /// The watch picks the one for its own shape.
+    @Published var clockRect: CGPoint { didSet { save() } }
+    @Published var clockRound: CGPoint { didSet { save() } }
+    @Published var faceShape: FaceShape { didSet { defaults.set(faceShape.rawValue, forKey: "watch.faceShape") } }
     @Published var autoStart: Bool { didSet { save() } }
     @Published var vibrate: Bool { didSet { save() } }
     @Published var keepScreenOn: Bool { didSet { save() } }
@@ -34,6 +48,10 @@ final class WatchSettings: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        showClock = defaults.object(forKey: "watch.showClock") as? Bool ?? true
+        clockRect = Self.point(defaults.array(forKey: "watch.clockRect")) ?? ClockZone.defaultPoint(.rectangle)
+        clockRound = Self.point(defaults.array(forKey: "watch.clockRound")) ?? ClockZone.defaultPoint(.round)
+        faceShape = FaceShape(rawValue: defaults.string(forKey: "watch.faceShape") ?? "") ?? .rectangle
         autoStart = defaults.object(forKey: "watch.autoStart") as? Bool ?? true
         vibrate = defaults.object(forKey: "watch.vibrate") as? Bool ?? true
         keepScreenOn = defaults.object(forKey: "watch.keepScreenOn") as? Bool ?? true
@@ -43,6 +61,9 @@ final class WatchSettings: ObservableObject {
     }
 
     private func save() {
+        defaults.set(showClock, forKey: "watch.showClock")
+        defaults.set([Double(clockRect.x), Double(clockRect.y)], forKey: "watch.clockRect")
+        defaults.set([Double(clockRound.x), Double(clockRound.y)], forKey: "watch.clockRound")
         defaults.set(autoStart, forKey: "watch.autoStart")
         defaults.set(vibrate, forKey: "watch.vibrate")
         defaults.set(keepScreenOn, forKey: "watch.keepScreenOn")
@@ -63,8 +84,15 @@ final class WatchSettings: ObservableObject {
         defaults.set(false, forKey: "watch.needsSync")
     }
 
-    /// {"t":"cfg","as":1,"vb":1,"ks":1,"zm":0,"th":"dark","lg":"vi"}; see docs/watch-protocol.md.
+    /// {"t":"cfg","as":1,"vb":1,"ks":1,"zm":0,"th":"dark","lg":"vi","ck":1,"cr":[780,56],"cc":[700,200]};
+    /// see docs/watch-protocol.md. `cr` / `cc`: clock centre on rectangular / round faces, in ‰ of width and height.
     var message: String {
-        "{\"t\":\"cfg\",\"as\":\(autoStart ? 1 : 0),\"vb\":\(vibrate ? 1 : 0),\"ks\":\(keepScreenOn ? 1 : 0),\"zm\":\(zoom.rawValue),\"th\":\"\(theme.rawValue)\",\"lg\":\"\(L10n.code)\"}"
+        func permille(_ p: CGPoint) -> String { "[\(Int((p.x * 1000).rounded())),\(Int((p.y * 1000).rounded()))]" }
+        return "{\"t\":\"cfg\",\"as\":\(autoStart ? 1 : 0),\"vb\":\(vibrate ? 1 : 0),\"ks\":\(keepScreenOn ? 1 : 0),\"zm\":\(zoom.rawValue),\"th\":\"\(theme.rawValue)\",\"lg\":\"\(L10n.code)\",\"ck\":\(showClock ? 1 : 0),\"cr\":\(permille(clockRect)),\"cc\":\(permille(clockRound))}"
+    }
+
+    private static func point(_ array: [Any]?) -> CGPoint? {
+        guard let values = array as? [Double], values.count == 2 else { return nil }
+        return CGPoint(x: values[0], y: values[1])
     }
 }
