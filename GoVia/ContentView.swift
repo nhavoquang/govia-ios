@@ -181,6 +181,10 @@ struct MapScreen: View {
             MapView(destination: nav.destination,
                     route: nav.route?.coordinates ?? [],
                     routeVersion: nav.routeVersion,
+                    alternatives: nav.alternatives.map(\.coordinates),
+                    selectedRoute: nav.selectedRoute,
+                    alternativesVersion: nav.alternativesVersion,
+                    onSelectRoute: { nav.selectRoute($0) },
                     recenterToken: recenterToken,
                     userLocation: location.location?.coordinate,
                     onPick: { coordinate in
@@ -433,6 +437,10 @@ struct MapScreen: View {
                     .onChange(of: nav.mode) { _ in nav.recalculate(from: location.location) }
             }
 
+            if nav.alternatives.count > 1 && !nav.isRouting {
+                RouteChoices(routes: nav.alternatives, selected: nav.selectedRoute) { nav.selectRoute($0) }
+            }
+
             Button {
                 nav.sendToWatch()
             } label: {
@@ -475,16 +483,19 @@ struct MapScreen: View {
                 Text(L("Đang tìm đường...", "Finding a route...")).font(.subheadline).foregroundStyle(.secondary)
             }
         } else if let route = nav.route {
-            HStack(spacing: 6) {
-                Text(NavModel.durationText(route.duration))
-                    .font(.system(.headline, design: .rounded))
-                    .foregroundStyle(Theme.teal)
-                Text("·").foregroundStyle(.secondary)
-                Text(NavModel.distanceText(route.distance))
-                Text("·").foregroundStyle(.secondary)
-                Text(L("\(route.turns.count) chỗ rẽ", "\(route.turns.count) turns"))
+            // With several routes the choices below show time and distance instead.
+            if nav.alternatives.count <= 1 {
+                HStack(spacing: 6) {
+                    Text(NavModel.durationText(route.duration))
+                        .font(.system(.headline, design: .rounded))
+                        .foregroundStyle(Theme.teal)
+                    Text("·").foregroundStyle(.secondary)
+                    Text(NavModel.distanceText(route.distance))
+                    Text("·").foregroundStyle(.secondary)
+                    Text(L("\(route.turns.count) chỗ rẽ", "\(route.turns.count) turns"))
+                }
+                .font(.subheadline)
             }
-            .font(.subheadline)
             if nav.usedDefaultStart {
                 Text(L("Chưa có vị trí, đang xuất phát từ Hồ Hoàn Kiếm.", "No location yet, starting from Hoan Kiem Lake."))
                     .font(.caption)
@@ -500,6 +511,52 @@ struct MapScreen: View {
     private func openSettings() {
         if let url = URL(string: UIApplication.openSettingsURLString) {
             UIApplication.shared.open(url)
+        }
+    }
+}
+
+/// Up to three routes side by side: time, distance and turns; the chosen one is outlined.
+/// Times all come from the same router (OSRM), so they can be compared fairly.
+/// The same routes are on the map (chosen in blue, others grey and tappable).
+struct RouteChoices: View {
+    var routes: [RouteResult]
+    var selected: Int
+    var select: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(routes.indices, id: \.self) { i in
+                let route = routes[i]
+                let isOn = i == selected
+                Button { select(i) } label: {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(NavModel.durationText(route.duration))
+                            .font(.system(.subheadline, design: .rounded).weight(.bold))
+                            .foregroundStyle(isOn ? Theme.teal : .primary)
+                        Text(NavModel.distanceText(route.distance))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        // Routes that follow Apple Maps' suggestion say so.
+                        Text(route.source == .apple
+                             ? L("\(route.turns.count) rẽ · theo Apple", "\(route.turns.count) turns · via Apple")
+                             : L("\(route.turns.count) chỗ rẽ", "\(route.turns.count) turns"))
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(Color.primary.opacity(isOn ? 0.04 : 0.07),
+                                in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(isOn ? Theme.teal : .clear, lineWidth: 2))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(L("Tuyến \(i + 1)", "Route \(i + 1)"))
+                .accessibilityAddTraits(isOn ? .isSelected : [])
+            }
         }
     }
 }

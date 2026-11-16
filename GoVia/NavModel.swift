@@ -11,6 +11,11 @@ final class NavModel: ObservableObject {
     @Published var destinationName = ""
     @Published var route: RouteResult?
     @Published var routeVersion = 0
+    /// Routes the rider can choose from (fastest first); `route` is `alternatives[selectedRoute]`.
+    @Published var alternatives: [RouteResult] = []
+    @Published var selectedRoute = 0
+    /// Changes when a new set of routes arrives (not when another one of them is picked).
+    @Published var alternativesVersion = 0
     @Published var watchRoute: WatchRoute?
     @Published var isRouting = false
     @Published var usedDefaultStart = false
@@ -34,6 +39,8 @@ final class NavModel: ObservableObject {
     let guidance = PhoneGuidance()
     private let preview = PreviewWatchLink()
     private var routeTask: Task<Void, Never>?
+    /// Looks for more route choices from Apple Maps after the first routes are shown.
+    private var appleTask: Task<Void, Never>?
     /// Route ids keep counting across app launches, so the watch never sees an id twice.
     private var routeCounter = UserDefaults.standard.integer(forKey: "routeCounter") {
         didSet { UserDefaults.standard.set(routeCounter, forKey: "routeCounter") }
@@ -211,9 +218,11 @@ final class NavModel: ObservableObject {
         guidance.stop()
         endWatchTrip()
         routeTask?.cancel()
+        appleTask?.cancel()
         destination = nil
         destinationName = ""
         route = nil
+        setAlternatives([])
         watchRoute = nil
         routeVersion += 1
         sendStatus = nil
@@ -229,6 +238,7 @@ final class NavModel: ObservableObject {
         guard let destination else { return }
         guard let start = startPoint(location, destination: destination) else {
             route = nil
+            setAlternatives([])
             watchRoute = nil
             routeVersion += 1
             errorText = L("Chưa có vị trí của bạn. Hãy bật quyền Vị trí cho GoVia trong Cài đặt rồi thử lại.", "Your location is not available. Allow Location for GoVia in Settings and try again.")
@@ -236,6 +246,7 @@ final class NavModel: ObservableObject {
         }
         let mode = self.mode
         routeTask?.cancel()
+        appleTask?.cancel()
         isRouting = true
         errorText = nil
         if !isReroute { sendStatus = nil }   // keep "the watch is off route, finding a new route..."
@@ -243,39 +254,23 @@ final class NavModel: ObservableObject {
 
         routeTask = Task {
             do {
-                let result = try await routeWithRetry(from: start, to: destination, mode: mode,
-                                                      heading: heading, attempts: isReroute ? 3 : 1)
-                if Task.isCancelled { return }
-                route = result
-                routeVersion += 1
-                isRouting = false
-                guidance.replace(route: result)
-
-                // The route alone is enough to navigate: allow sending right away,
-                // then add the surrounding roads for the watch map when Overpass answers.
-                let name = destinationName
-                func pack(_ features: MapFeatures) -> WatchRoute? {
-                    var packed = WatchPacker.build(route: result, features: features)
-                    packed?.destinationName = name
-                    packed?.mode = mode.rawValue
-                    return packed
-                }
-                watchRoute = pack(MapFeatures())
-                let features: MapFeatures
+                // A new trip offers a few routes to choose from; a reroute mid-trip takes the
+                // best one at once (keeping the rider's heading), since nobody is looking at the phone.
+                let results: [RouteResult]
                 if isReroute {
-                    // The rider is waiting off route: give Overpass a few seconds, else reuse the last map.
-                    features = await featuresQuickly(along: result.coordinates, seconds: 6) ?? lastFeatures
+                    results = [try await routeWithRetry(from: start, to: destination, mode: mode,
+                                                        heading: heading, attempts: 3)]
                 } else {
-                    features = (try? await roadsService.features(along: result.coordinates)) ?? MapFeatures()
+                    results = try await routing.routes(from: start, to: destination, mode: mode)
                 }
                 if Task.isCancelled { return }
-                if !features.roads.isEmpty { lastFeatures = features }
-                if !features.roads.isEmpty || !features.water.isEmpty, let full = pack(features) {
-                    watchRoute = full
+                setAlternatives(results)
+                isRouting = false
+                if !isReroute {
+                    let version = alternativesVersion
+                    appleTask = Task { await addAppleRoutes(from: start, to: destination, mode: mode, version: version) }
                 }
-                if thenSend && watchRoute != nil {
-                    sendToWatch()
-                }
+                await prepare(results[0], mode: mode, thenSend: thenSend, isReroute: isReroute)
             } catch {
                 if Task.isCancelled { return }
                 isRouting = false
@@ -285,6 +280,83 @@ final class NavModel: ObservableObject {
                                    "No new route yet (\(error.localizedDescription)). The watch keeps guiding you back to the route and will ask again.")
                 }
             }
+        }
+    }
+
+    /// The rider picked another of the offered routes: show it and pack it for the watch.
+    func selectRoute(_ index: Int) {
+        guard alternatives.indices.contains(index), index != selectedRoute, !isRouting else { return }
+        selectedRoute = index
+        routeTask?.cancel()
+        watchRoute = nil
+        sendStatus = nil
+        let result = alternatives[index]
+        let mode = self.mode
+        routeTask = Task { await prepare(result, mode: mode, thenSend: false, isReroute: false) }
+    }
+
+    /// Apple Maps' routes, followed on OpenStreetMap roads, join the choices if they differ from
+    /// the ones shown. The rider's current choice stays selected; nothing is sent on its own.
+    private func addAppleRoutes(from start: CLLocationCoordinate2D, to end: CLLocationCoordinate2D,
+                                mode: TravelMode, version: Int) async {
+        let paths = await AppleRoutePlanner.paths(from: start, to: end)
+        var extra: [RouteResult] = []
+        for path in paths.prefix(3) {
+            if Task.isCancelled { return }
+            // Same way as a route already offered: no need to ask OSRM.
+            if (alternatives + extra).contains(where: { AppleRoutePlanner.isSame($0.coordinates, path) }) { continue }
+            let vias = AppleRoutePlanner.viaPoints(path)
+            guard !vias.isEmpty,
+                  var followed = try? await routing.route(from: start, to: end, via: vias, mode: mode),
+                  AppleRoutePlanner.follows(followed, path: path) else { continue }
+            followed.source = .apple
+            extra.append(followed)
+        }
+        guard !Task.isCancelled, version == alternativesVersion, !extra.isEmpty else { return }
+        let selectedId = alternatives.indices.contains(selectedRoute) ? alternatives[selectedRoute].id : nil
+        let merged = AppleRoutePlanner.merge(alternatives, adding: extra, selectedId: selectedId)
+        guard merged.map(\.id) != alternatives.map(\.id) else { return }
+        alternatives = merged
+        selectedRoute = merged.firstIndex { $0.id == selectedId } ?? 0
+        alternativesVersion += 1
+    }
+
+    private func setAlternatives(_ results: [RouteResult]) {
+        alternatives = results
+        selectedRoute = 0
+        alternativesVersion += 1
+    }
+
+    /// Shows `result` as the route, then packs it with the map around it for the watch.
+    private func prepare(_ result: RouteResult, mode: TravelMode, thenSend: Bool, isReroute: Bool) async {
+        route = result
+        routeVersion += 1
+        guidance.replace(route: result)
+
+        // The route alone is enough to navigate: allow sending right away,
+        // then add the surrounding roads for the watch map when Overpass answers.
+        let name = destinationName
+        func pack(_ features: MapFeatures) -> WatchRoute? {
+            var packed = WatchPacker.build(route: result, features: features)
+            packed?.destinationName = name
+            packed?.mode = mode.rawValue
+            return packed
+        }
+        watchRoute = pack(MapFeatures())
+        let features: MapFeatures
+        if isReroute {
+            // The rider is waiting off route: give Overpass a few seconds, else reuse the last map.
+            features = await featuresQuickly(along: result.coordinates, seconds: 6) ?? lastFeatures
+        } else {
+            features = (try? await roadsService.features(along: result.coordinates)) ?? MapFeatures()
+        }
+        if Task.isCancelled { return }
+        if !features.roads.isEmpty { lastFeatures = features }
+        if !features.roads.isEmpty || !features.water.isEmpty, let full = pack(features) {
+            watchRoute = full
+        }
+        if thenSend && watchRoute != nil {
+            sendToWatch()
         }
     }
 

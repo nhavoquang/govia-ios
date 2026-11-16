@@ -40,11 +40,21 @@ struct RouteTurn: Equatable {
     }
 }
 
+/// Where a route's path came from. The drawn line and the turns always come from OSRM (OpenStreetMap,
+/// the same roads the watch draws); `.apple` means the path follows a route suggested by Apple Maps.
+enum RouteSource: String {
+    case osm
+    case apple
+}
+
 struct RouteResult {
     var coordinates: [CLLocationCoordinate2D]
     var distance: Double   // metres
     var duration: Double   // seconds
     var turns: [RouteTurn]
+    var source: RouteSource = .osm
+    /// Keeps the rider's choice when more routes are added to the list.
+    var id = UUID()
 }
 
 enum RoutingError: LocalizedError {
@@ -85,8 +95,44 @@ struct RoutingService {
         return try await fetch(Self.url(base: baseURL, from: start, to: end, mode: mode, heading: nil))
     }
 
+    /// Up to `maxAlternatives` different routes, the fastest first, so the rider can pick one.
+    /// OSRM often finds only one or two in a small area; the list is never empty.
+    func routes(from start: CLLocationCoordinate2D,
+                to end: CLLocationCoordinate2D,
+                mode: TravelMode) async throws -> [RouteResult] {
+        guard let url = Self.url(base: baseURL, from: start, to: end, mode: mode, heading: nil, alternatives: true)
+        else { throw RoutingError.noRoute }
+        return try Self.parseAll(try await download(url))
+    }
+
+    static let maxAlternatives = 3
+
+    /// A route that passes `vias` (each with the direction to pass it in, degrees), in order.
+    /// Used to follow another router's path on OpenStreetMap roads.
+    func route(from start: CLLocationCoordinate2D,
+               to end: CLLocationCoordinate2D,
+               via vias: [(CLLocationCoordinate2D, Double)],
+               mode: TravelMode) async throws -> RouteResult {
+        guard let url = Self.viaURL(base: baseURL, from: start, to: end, via: vias, mode: mode)
+        else { throw RoutingError.noRoute }
+        return try Self.parse(try await download(url))
+    }
+
+    static func viaURL(base: URL, from start: CLLocationCoordinate2D, to end: CLLocationCoordinate2D,
+                       via vias: [(CLLocationCoordinate2D, Double)], mode: TravelMode) -> URL? {
+        let points = [start] + vias.map(\.0) + [end]
+        let coords = points.map { String(format: "%.6f,%.6f", $0.longitude, $0.latitude) }.joined(separator: ";")
+        // Each via point is passed in the given direction (±45°) and snapped within 30 m;
+        // continue_straight stops OSRM from turning around at a via point.
+        let bearings = ([""] + vias.map { "\((Int($0.1.rounded()) % 360 + 360) % 360),45" } + [""]).joined(separator: ";")
+        let radiuses = (["unlimited"] + vias.map { _ in "30" } + ["unlimited"]).joined(separator: ";")
+        let query = "?overview=full&geometries=geojson&steps=true&continue_straight=true"
+            + "&bearings=\(bearings)&radiuses=\(radiuses)"
+        return URL(string: "\(base.absoluteString)/routed-\(mode.osrmProfile)/route/v1/driving/\(coords)" + query)
+    }
+
     static func url(base: URL, from start: CLLocationCoordinate2D, to end: CLLocationCoordinate2D,
-                    mode: TravelMode, heading: Double?) -> URL? {
+                    mode: TravelMode, heading: Double?, alternatives: Bool = false) -> URL? {
         let coords = String(format: "%.6f,%.6f;%.6f,%.6f",
                             start.longitude, start.latitude, end.longitude, end.latitude)
         var query = "?overview=full&geometries=geojson&steps=true"
@@ -96,31 +142,60 @@ struct RoutingService {
             // snap the start within 40 m so a GPS fix beside the road still finds it.
             query += "&bearings=\(h),60;&radiuses=40;unlimited"
         }
+        if alternatives { query += "&alternatives=\(maxAlternatives)" }
         return URL(string: "\(base.absoluteString)/routed-\(mode.osrmProfile)/route/v1/driving/\(coords)" + query)
     }
 
     private func fetch(_ url: URL?) async throws -> RouteResult {
         guard let url else { throw RoutingError.noRoute }
+        return try Self.parse(try await download(url))
+    }
+
+    private func download(_ url: URL) async throws -> Data {
         var request = URLRequest(url: url)
         request.setValue(HTTP.userAgent, forHTTPHeaderField: "User-Agent")
         request.timeoutInterval = 20
 
         let (data, _) = try await URLSession.shared.data(for: request)
-        return try Self.parse(data)
+        return data
     }
 
     static func parse(_ data: Data) throws -> RouteResult {
+        try parseAll(data)[0]
+    }
+
+    /// Every route in the answer, in OSRM's order (fastest first), at most `maxAlternatives`.
+    static func parseAll(_ data: Data) throws -> [RouteResult] {
         let response = try JSONDecoder().decode(OSRMResponse.self, from: data)
         guard response.code == "Ok" else { throw RoutingError.server(response.message ?? response.code) }
-        guard let route = response.routes?.first else { throw RoutingError.noRoute }
+        let routes = (response.routes ?? []).prefix(maxAlternatives).map(convert)
+        guard !routes.isEmpty else { throw RoutingError.noRoute }
+        return Array(routes)
+    }
 
+    private static func convert(_ route: OSRMResponse.Route) -> RouteResult {
         let coordinates = route.geometry.coordinates.compactMap { pair -> CLLocationCoordinate2D? in
             pair.count >= 2 ? CLLocationCoordinate2D(latitude: pair[1], longitude: pair[0]) : nil
         }
 
         // OSRM step k: maneuver at its start, then `distance` metres along `name`.
         // Watch turn k: travel steps[k].distance, then steps[k+1].maneuver onto steps[k+1].name.
-        let steps = route.legs.flatMap { $0.steps }
+        // A route through via points has one leg per stretch. A via point is not a real stop:
+        // drop its "arrive" and turn its "depart" into "keep going" so its length is kept.
+        var steps: [OSRMResponse.Step] = []
+        let lastLeg = route.legs.count - 1
+        for (index, leg) in route.legs.enumerated() {
+            for step in leg.steps {
+                if index < lastLeg && step.maneuver.type == "arrive" { continue }
+                if index > 0 && step.maneuver.type == "depart" {
+                    steps.append(OSRMResponse.Step(distance: step.distance, name: step.name,
+                                                   maneuver: .init(type: "continue", modifier: "straight",
+                                                                   location: step.maneuver.location)))
+                    continue
+                }
+                steps.append(step)
+            }
+        }
         var turns: [RouteTurn] = []
         var pending = 0.0
         if steps.count >= 2 {
