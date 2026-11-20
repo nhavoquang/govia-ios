@@ -31,6 +31,32 @@ struct WearEngineConfig {
                                 watchFingerprint: value("WEWatchFingerprint"))
     }
 
+    /// Ways of writing the watch fingerprint. Huawei does not say whether it wants upper- or
+    /// lower-case hex or colons, so the app tries each and remembers the one that works.
+    var fingerprintVariants: [String] {
+        let hex = watchFingerprint.filter { $0.isHexDigit }
+        guard hex.count == 64 else { return [watchFingerprint] }
+        let upper = hex.uppercased()
+        var pairs: [String] = []
+        var i = upper.startIndex
+        while i < upper.endIndex {
+            let j = upper.index(i, offsetBy: 2)
+            pairs.append(String(upper[i..<j]))
+            i = j
+        }
+        var result: [String] = []
+        for v in [upper, hex.lowercased(), pairs.joined(separator: ":")] where !result.contains(v) {
+            result.append(v)
+        }
+        return result
+    }
+
+    /// Ways of giving the callback scheme to the Huawei sign-in: the bare scheme, or the full
+    /// "scheme://callback" entered in the Huawei form.
+    var schemeVariants: [String] {
+        callbackScheme.contains("://") ? [callbackScheme] : [callbackScheme, callbackScheme + "://callback"]
+    }
+
     /// Names of the settings that are still empty.
     var missing: [String] {
         var names: [String] = []
@@ -141,6 +167,25 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     private var receiverRegistered = false
     private var receiverPending = false
     private static let authKey = "wearEngine.authorized.v1"
+    private static let fingerprintKey = "wearEngine.fingerprintVariant.v1"
+    private static let schemeKey = "wearEngine.schemeVariant.v1"
+    /// Which spelling of the watch fingerprint / callback scheme is in use (see WearEngineConfig).
+    private var fingerprintVariant = UserDefaults.standard.integer(forKey: fingerprintKey) {
+        didSet { UserDefaults.standard.set(fingerprintVariant, forKey: Self.fingerprintKey) }
+    }
+    private var schemeVariant = UserDefaults.standard.integer(forKey: schemeKey) {
+        didSet { UserDefaults.standard.set(schemeVariant, forKey: Self.schemeKey) }
+    }
+    private var watchFingerprint: String {
+        let variants = config.fingerprintVariants
+        return variants[fingerprintVariant % variants.count]
+    }
+    private var callbackScheme: String {
+        let variants = config.schemeVariants
+        return variants[schemeVariant % variants.count]
+    }
+    /// Codes that can mean the watch app's fingerprint was written in a form Huawei does not match.
+    private static let fingerprintCodes: Set<Int> = [206, 216]
 
     nonisolated var isRealDevice: Bool { true }
 
@@ -186,7 +231,13 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
             let (ok, code) = await auth()
             setAuthorized(ok)
             if !ok {
-                statusText = L("Chưa cấp quyền: \(WatchStatus.describe(code))", "Permission not granted: \(WatchStatus.describe(code))")
+                var hint = ""
+                if code != WatchStatus.timeout && config.schemeVariants.count > 1 {
+                    // Maybe Huawei wants the other form of the callback scheme: use it next time.
+                    schemeVariant = (schemeVariant + 1) % config.schemeVariants.count
+                    hint = L(" Bấm kết nối lại để thử cách khác.", " Tap connect again to try another way.")
+                }
+                statusText = L("Chưa cấp quyền: \(WatchStatus.describe(code)).", "Permission not granted: \(WatchStatus.describe(code)).") + hint
                 return false
             }
         }
@@ -297,6 +348,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
 
     private func sendWithRetry(_ message: String) async -> Int {
         var code = await sendOne(message)
+        if Self.fingerprintCodes.contains(code), let fixed = await tryOtherFingerprints(message) { return fixed }
         if code == 0 || code == 207 || WatchStatus.isPermissionError(code) || code == 200 { return code }
         if code == 16 || code == 17 || code == 4 {
             let (again, _) = await findWatch()
@@ -307,6 +359,25 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         return code
     }
 
+    /// Sends `message` with the other spellings of the watch fingerprint. Keeps the first one that
+    /// works (and listens again with it); returns nil, leaving the setting as it was, if none does.
+    private func tryOtherFingerprints(_ message: String) async -> Int? {
+        let count = config.fingerprintVariants.count
+        guard count > 1 else { return nil }
+        let start = fingerprintVariant
+        for step in 1..<count {
+            fingerprintVariant = (start + step) % count
+            let code = await sendOne(message)
+            if code == 0 || code == 207 {
+                receiverRegistered = false
+                registerReceiverIfNeeded()
+                return code
+            }
+        }
+        fingerprintVariant = start
+        return nil
+    }
+
     // MARK: Bridge calls as async functions (each with a timeout)
 
     private func auth() async -> (Bool, Int) {
@@ -314,7 +385,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         await bridgeCall(timeout: 120, fallback: (false, WatchStatus.timeout)) { done in
             GoViaWearBridge.auth(clientId: config.clientId,
                                   clientSecret: config.clientSecret,
-                                  scheme: config.callbackScheme,
+                                  scheme: callbackScheme,
                                   schemeSecret: config.schemeSecret,
                                   srcPkg: WearEngineConfig.phonePackage,
                                   destPkg: WearEngineConfig.watchPackage,
@@ -342,7 +413,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                                   srcPkg: WearEngineConfig.phonePackage,
                                   srcFp: WearEngineConfig.phoneFingerprint,
                                   destPkg: WearEngineConfig.watchPackage,
-                                  destFp: config.watchFingerprint,
+                                  destFp: watchFingerprint,
                                   completion: { code in done(code) })
         }
     }
@@ -354,7 +425,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
             GoViaWearBridge.registerReceiver(srcPkg: WearEngineConfig.phonePackage,
                                                     srcFp: WearEngineConfig.phoneFingerprint,
                                                     destPkg: WearEngineConfig.watchPackage,
-                                                    destFp: config.watchFingerprint,
+                                                    destFp: watchFingerprint,
                                                     onMessage: { [weak self] text in
                                                         self?.appReachable = true
                                                         self?.onMessage?(text)
