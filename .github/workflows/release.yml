@@ -64,7 +64,23 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/asc"
           printf '%s' "$KEY" > "$RUNNER_TEMP/asc/AuthKey.p8"
+      - name: Fix provisioning profile for CI
+        run: |
+          python3 - << 'EOF'
+          from pathlib import Path
+          import re
 
+          pbxproj = Path("GoVia.xcodeproj/project.pbxproj")
+          content = pbxproj.read_text(encoding="utf-8")
+
+          content = re.sub(r'.*760b84bc-d9fe-4d63-9b2e-dad0a93aa052.*\n', '', content)
+          content = re.sub(r'.*PROVISIONING_PROFILE_SPECIFIER.*\n', '', content)
+          content = re.sub(r'.*PROVISIONING_PROFILE = .*\n', '', content)
+          content = re.sub(r'CODE_SIGN_STYLE = Manual;', 'CODE_SIGN_STYLE = Automatic;', content)
+
+          pbxproj.write_text(content, encoding="utf-8")
+          EOF
+      
       - name: Archive
         env:
           TEAM: ${{ secrets.APPLE_TEAM_ID }}
