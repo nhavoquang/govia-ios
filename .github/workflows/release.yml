@@ -17,11 +17,11 @@ on:
       build_number:
         description: "Build number (must increase for every upload)"
         required: true
-        default: "1"
+        default: "2"
 
 jobs:
   release:
-    runs-on: macos-latest
+    runs-on: macos-26
     timeout-minutes: 45
     env:
       WE_SETTINGS: >-
@@ -36,12 +36,12 @@ jobs:
         run: |
           echo "Installed Xcodes:"
           ls -d /Applications/Xcode*.app
-          XCODE_26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1)
-          if [ -z "$XCODE_26" ]; then
-            echo "::error::Xcode 26 not found on this runner. Try changing runs-on to macos-26 or macos-15."
-            exit 1
+          XCODE_26=$(ls -d /Applications/Xcode*26*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$XCODE_26" ]; then
+            sudo xcode-select -s "$XCODE_26/Contents/Developer"
+          else
+            sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
           fi
-          sudo xcode-select -s "$XCODE_26/Contents/Developer"
           xcodebuild -version
 
       - name: Check secrets
