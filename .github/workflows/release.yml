@@ -32,6 +32,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Select Xcode 26
+        run: |
+          echo "Installed Xcodes:"
+          ls -d /Applications/Xcode*.app
+          XCODE_26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$XCODE_26" ]; then
+            echo "::error::Xcode 26 not found on this runner. Try changing runs-on to macos-26 or macos-15."
+            exit 1
+          fi
+          sudo xcode-select -s "$XCODE_26/Contents/Developer"
+          xcodebuild -version
+
       - name: Check secrets
         env:
           TEAM: ${{ secrets.APPLE_TEAM_ID }}
@@ -64,6 +76,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/asc"
           printf '%s' "$KEY" > "$RUNNER_TEMP/asc/AuthKey.p8"
+
       - name: Fix provisioning profile for CI
         run: |
           python3 - << 'EOF'
@@ -80,7 +93,7 @@ jobs:
 
           pbxproj.write_text(content, encoding="utf-8")
           EOF
-      
+
       - name: Archive
         env:
           TEAM: ${{ secrets.APPLE_TEAM_ID }}
