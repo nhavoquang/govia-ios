@@ -12,7 +12,7 @@ Tất cả dịch vụ đều miễn phí và mã nguồn mở:
 - Gõ địa chỉ vào ô tìm kiếm, hoặc **nhấn giữ** trên bản đồ để chọn điểm đến.
 - Chọn cách đi, xem quãng đường và thời gian.
 - Bấm 👁 để xem trước bản đồ sẽ hiện trên đồng hồ.
-- Bấm **Gửi sang đồng hồ**. Hiện app mới đóng gói dữ liệu (xem `docs/watch-protocol.md`); gửi thật cần thêm Huawei Wear Engine SDK.
+- Bấm **Gửi sang đồng hồ**. Định dạng tin nhắn: `docs/watch-protocol.md`. Gửi thật dùng Huawei Wear Engine SDK (tải trong CI).
 
 ## Build (không cần Mac)
 GitHub Actions dùng máy macOS để build mỗi lần push, xem `.github/workflows/ios-build.yml`. Dự án Xcode được tạo từ `project.yml` bằng XcodeGen.
@@ -24,7 +24,5 @@ xcodegen generate
 open GoVia.xcodeproj
 ```
 
-## Việc tiếp theo
-1. Thêm Huawei Wear Engine SDK cho iOS, thay `PreviewWatchLink` bằng bản gửi thật.
-2. Đăng ký Apple Developer (99 USD/năm), ký app và cài qua TestFlight.
-3. Khi có nhiều người dùng, tự chạy máy chủ OSRM/Photon hoặc dùng gói trả phí, vì máy chủ công cộng chỉ cho dùng ở mức vừa phải.
+## Tình trạng
+Xem `docs/STATUS.md` trong repo đồng hồ [govia](https://github.com/nhavoquang/govia). Ghi chú cho Claude: `CLAUDE.md`.
