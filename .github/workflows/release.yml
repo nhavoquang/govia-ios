@@ -4,12 +4,18 @@ on:
   workflow_dispatch:
     inputs:
       build_number:
-        description: "Build number (must increase for every upload)"
-        required: true
-        default: "3"
+        description: "Build number (leave empty = automatic +1: 4, 5, 6...)"
+        required: false
+        default: ""
+
+concurrency:
+  group: app-store-release
+  cancel-in-progress: false
 
 jobs:
   release:
+    # Only from main, so a build never comes from another branch by mistake.
+    if: github.ref == 'refs/heads/main'
     runs-on: macos-26
     timeout-minutes: 45
     env:
@@ -20,6 +26,16 @@ jobs:
         WE_WATCH_FINGERPRINT=${{ secrets.WE_WATCH_FINGERPRINT }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Build number
+        run: |
+          BN="${{ github.event.inputs.build_number }}"
+          # Empty: next number = run number + 1 (run #2 uploaded build 3, so run #3 -> 4, #4 -> 5, ...).
+          [ -z "$BN" ] && BN=$(( ${{ github.run_number }} + 1 ))
+          echo "BUILD_NUMBER=$BN" >> "$GITHUB_ENV"
+          echo "Build number: $BN"
 
       - name: Select Xcode 26
         run: |
@@ -103,7 +119,7 @@ jobs:
             -authenticationKeyID "$KEY_ID" \
             -authenticationKeyIssuerID "$ISSUER" \
             DEVELOPMENT_TEAM="$TEAM" \
-            CURRENT_PROJECT_VERSION="${{ github.event.inputs.build_number }}" \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
             $WE_SETTINGS | tee archive.log | grep -E "error:|ARCHIVE" || true
           grep -q "ARCHIVE SUCCEEDED" archive.log
 
