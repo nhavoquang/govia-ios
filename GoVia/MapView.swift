@@ -90,6 +90,8 @@ struct MapView: UIViewRepresentable {
         }
 
         func mapView(_ mapView: MLNMapView, didFinishLoading style: MLNStyle) {
+            VietnamSeaLabels.apply(to: style)
+
             // Routes not chosen: grey, under the chosen one.
             let altSource = MLNShapeSource(identifier: "govia-alts", shape: nil, options: nil)
             style.addSource(altSource)
