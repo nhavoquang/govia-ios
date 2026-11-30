@@ -232,8 +232,9 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
             setAuthorized(ok)
             if !ok {
                 var hint = ""
-                if code != WatchStatus.timeout && config.schemeVariants.count > 1 {
-                    // Maybe Huawei wants the other form of the callback scheme: use it next time.
+                if config.schemeVariants.count > 1 {
+                    // Maybe Huawei wants the other form of the callback scheme (a wrong one can make Health
+                    // open and stay silent, which ends in a timeout): use the other one next time.
                     schemeVariant = (schemeVariant + 1) % config.schemeVariants.count
                     hint = L(" Bấm kết nối lại để thử cách khác.", " Tap connect again to try another way.")
                 }
