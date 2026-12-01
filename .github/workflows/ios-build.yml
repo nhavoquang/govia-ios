@@ -16,7 +16,7 @@ jobs:
         WE_CLIENT_ID=${{ secrets.WE_CLIENT_ID }}
         WE_CLIENT_SECRET=${{ secrets.WE_CLIENT_SECRET }}
         WE_SCHEME_SECRET=${{ secrets.WE_SCHEME_SECRET }}
-        WE_WATCH_FINGERPRINT=${{ secrets.WE_WATCH_FINGERPRINT }}
+        WE_WATCH_FINGERPRINT=${{ secrets.WE_WATCH_FINGERPRINT_DEBUG || secrets.WE_WATCH_FINGERPRINT }}
     steps:
       - uses: actions/checkout@v4
 

@@ -247,6 +247,13 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         startSDKLog()
 
         if !isAuthorized {
+            // The permission may already be granted (for example the user took longer than our wait in
+            // Huawei Health): if the SDK can already list the watch, there is nothing to ask.
+            statusText = L("Đang kiểm tra quyền...", "Checking permission...")
+            let (known, _) = await findWatch()
+            if known != nil { setAuthorized(true) }
+        }
+        if !isAuthorized {
             statusText = L("Đang mở Huawei Health để cấp quyền...", "Opening Huawei Health for permission...")
             let (ok, code) = await auth()
             setAuthorized(ok)
@@ -401,7 +408,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
 
     private func auth() async -> (Bool, Int) {
         // The user switches to Huawei Health and back, so allow plenty of time.
-        await bridgeCall(timeout: 60, fallback: (false, WatchStatus.timeout)) { done in
+        await bridgeCall(timeout: 180, fallback: (false, WatchStatus.timeout)) { done in
             GoViaWearBridge.auth(clientId: config.clientId,
                                   clientSecret: config.clientSecret,
                                   scheme: callbackScheme,
