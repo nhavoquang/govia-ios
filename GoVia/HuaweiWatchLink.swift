@@ -47,7 +47,12 @@ struct WearEngineConfig {
                 i = j
             }
             let b64 = Data(bytes).base64EncodedString()
-            return [WearEngineConfig.watchPackage + "_" + b64, b64]
+            // The same key as a full SubjectPublicKeyInfo (what HuaSideload uses), as a second guess.
+            let spki: [UInt8] = [0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01,
+                                 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00]
+            let b64spki = Data(spki + bytes).base64EncodedString()
+            let pkg = WearEngineConfig.watchPackage
+            return [pkg + "_" + b64, pkg + "_" + b64spki, b64, b64spki]
         }
         guard hex.count == 64 else { return [watchFingerprint] }
         let upper = hex.uppercased()
