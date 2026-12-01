@@ -16,8 +16,12 @@ NS_ASSUME_NONNULL_BEGIN
             schemeSecret:(NSString *)schemeSecret
                   srcPkg:(NSString *)srcPkg
                  destPkg:(NSString *)destPkg
+               ulink:(NSInteger)ulink
               completion:(void (^)(BOOL ok, NSInteger code))completion
-    NS_SWIFT_NAME(auth(clientId:clientSecret:scheme:schemeSecret:srcPkg:destPkg:completion:));
+    NS_SWIFT_NAME(auth(clientId:clientSecret:scheme:schemeSecret:srcPkg:destPkg:ulink:completion:));
+
+/// Receives the Wear Engine SDK's own log lines (URL opened, "app version low", ...).
++ (void)startLog:(void (^)(NSString *line))onLine NS_SWIFT_NAME(startLog(_:));
 
 /// Forward URLs opened with the callback scheme. Returns YES if the SDK was given the URL.
 + (BOOL)handleOpenURL:(NSURL *)url NS_SWIFT_NAME(handleOpenURL(_:));

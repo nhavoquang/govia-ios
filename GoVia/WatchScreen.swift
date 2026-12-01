@@ -60,6 +60,14 @@ struct WatchScreen: View {
                     .multilineTextAlignment(.center)
             }
 
+            if !link.sdkLog.isEmpty && !link.isAuthorized {
+                Text(link.sdkLog.joined(separator: "\n"))
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+            }
+
             if link.setupProblem == nil {
                 Button {
                     Task { await link.connect() }

@@ -38,19 +38,42 @@ static void FNMain(dispatch_block_t block) {
             schemeSecret:(NSString *)schemeSecret
                   srcPkg:(NSString *)srcPkg
                  destPkg:(NSString *)destPkg
+                   ulink:(NSInteger)ulink
               completion:(void (^)(BOOL, NSInteger))completion {
 #if GOVIA_HAS_WEAR_ENGINE
-    [[HiWear getAuthClient] authWithClientId:clientId
-                                      scheme:scheme
-                                schemeSecret:schemeSecret
-                                clientSecret:clientSecret
-                                  srcPkgName:srcPkg
-                                 destPkgName:destPkg
-                                    callback:^(BOOL isAuthSuccess, NSInteger errorCode) {
+    WESAuthCallback callback = ^(BOOL isAuthSuccess, NSInteger errorCode) {
         FNMain(^{ completion(isAuthSuccess, errorCode); });
-    }];
+    };
+    if (ulink > 0) {
+        // ulink: 1 = Global, 2 = China, 3 = Europe, 4 = Russia.
+        [[HiWear getAuthClient] authWithClientId:clientId
+                                          scheme:scheme
+                                    schemeSecret:schemeSecret
+                                    clientSecret:clientSecret
+                                      srcPkgName:srcPkg
+                                     destPkgName:destPkg
+                                       ulinkType:(WESULinkType)ulink
+                                        callback:callback];
+    } else {
+        [[HiWear getAuthClient] authWithClientId:clientId
+                                          scheme:scheme
+                                    schemeSecret:schemeSecret
+                                    clientSecret:clientSecret
+                                      srcPkgName:srcPkg
+                                     destPkgName:destPkg
+                                        callback:callback];
+    }
 #else
     completion(NO, -1);
+#endif
+}
+
++ (void)startLog:(void (^)(NSString *))onLine {
+#if GOVIA_HAS_WEAR_ENGINE
+    [HiWear startLogWithBlock:^(NSString *log) {
+        NSString *line = [log copy];
+        FNMain(^{ onLine(line); });
+    }];
 #endif
 }
 

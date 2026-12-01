@@ -40,12 +40,12 @@ targets:
           - huaweischeme
           - huaweihealthwearengine
         CFBundleURLTypes:
-          - CFBundleURLName: com.nhavo.govia.ios.share
-            CFBundleURLSchemes:
-              - govia
           - CFBundleURLName: com.nhavo.govia.ios.wearengine
             CFBundleURLSchemes:
               - "$(WE_CALLBACK_SCHEME)"
+          - CFBundleURLName: com.nhavo.govia.ios.share
+            CFBundleURLSchemes:
+              - govia
         WEClientId: "$(WE_CLIENT_ID)"
         WEClientSecret: "$(WE_CLIENT_SECRET)"
         WESchemeSecret: "$(WE_SCHEME_SECRET)"

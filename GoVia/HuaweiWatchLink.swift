@@ -168,13 +168,30 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     private var receiverPending = false
     private static let authKey = "wearEngine.authorized.v1"
     private static let fingerprintKey = "wearEngine.fingerprintVariant.v1"
-    private static let schemeKey = "wearEngine.schemeVariant.v1"
+    private static let authVariantKey = "wearEngine.authVariant.v2"
     /// Which spelling of the watch fingerprint / callback scheme is in use (see WearEngineConfig).
     private var fingerprintVariant = UserDefaults.standard.integer(forKey: fingerprintKey) {
         didSet { UserDefaults.standard.set(fingerprintVariant, forKey: Self.fingerprintKey) }
     }
-    private var schemeVariant = UserDefaults.standard.integer(forKey: schemeKey) {
-        didSet { UserDefaults.standard.set(schemeVariant, forKey: Self.schemeKey) }
+    /// Which way of asking Huawei Health for permission is in use: 0 = Global ulink + bare scheme,
+    /// 1 = Global ulink + "scheme://callback", 2/3 = the same two without ulink (old scheme jump).
+    private var authVariant = UserDefaults.standard.integer(forKey: authVariantKey) {
+        didSet { UserDefaults.standard.set(authVariant, forKey: Self.authVariantKey) }
+    }
+    private var authVariantCount: Int { config.schemeVariants.count * 2 }
+    /// Last lines the Wear Engine SDK logged (URL it opened, "app version low", ...), newest last.
+    @Published private(set) var sdkLog: [String] = []
+    private var logStarted = false
+    private func startSDKLog() {
+        guard !logStarted else { return }
+        logStarted = true
+        GoViaWearBridge.startLog { [weak self] line in
+            guard let self else { return }
+            // Never keep long values (secrets travel in some URLs): cut each line.
+            let short = String(line.prefix(160))
+            self.sdkLog.append(short)
+            if self.sdkLog.count > 8 { self.sdkLog.removeFirst(self.sdkLog.count - 8) }
+        }
     }
     private var watchFingerprint: String {
         let variants = config.fingerprintVariants
@@ -182,7 +199,10 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     }
     private var callbackScheme: String {
         let variants = config.schemeVariants
-        return variants[schemeVariant % variants.count]
+        return variants[authVariant % variants.count]
+    }
+    private var ulinkType: Int {
+        (authVariant / config.schemeVariants.count) % 2 == 0 ? 1 /* Global */ : 0
     }
     /// Codes that can mean the watch app's fingerprint was written in a form Huawei does not match.
     private static let fingerprintCodes: Set<Int> = [206, 216]
@@ -225,6 +245,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         }
         isBusy = true
         defer { isBusy = false }
+        startSDKLog()
 
         if !isAuthorized {
             statusText = L("Đang mở Huawei Health để cấp quyền...", "Opening Huawei Health for permission...")
@@ -232,12 +253,10 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
             setAuthorized(ok)
             if !ok {
                 var hint = ""
-                if config.schemeVariants.count > 1 {
-                    // Maybe Huawei wants the other form of the callback scheme (a wrong one can make Health
-                    // open and stay silent, which ends in a timeout): use the other one next time.
-                    schemeVariant = (schemeVariant + 1) % config.schemeVariants.count
-                    hint = L(" Bấm kết nối lại để thử cách khác.", " Tap connect again to try another way.")
-                }
+                // A wrong way of asking can make Health open and stay silent, which ends in a timeout:
+                // use the next way (ulink / scheme form) on the next tap.
+                authVariant = (authVariant + 1) % authVariantCount
+                hint = L(" Bấm kết nối lại để thử cách khác.", " Tap connect again to try another way.")
                 statusText = L("Chưa cấp quyền: \(WatchStatus.describe(code)).", "Permission not granted: \(WatchStatus.describe(code)).") + hint
                 return false
             }
@@ -383,13 +402,14 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
 
     private func auth() async -> (Bool, Int) {
         // The user switches to Huawei Health and back, so allow plenty of time.
-        await bridgeCall(timeout: 120, fallback: (false, WatchStatus.timeout)) { done in
+        await bridgeCall(timeout: 60, fallback: (false, WatchStatus.timeout)) { done in
             GoViaWearBridge.auth(clientId: config.clientId,
                                   clientSecret: config.clientSecret,
                                   scheme: callbackScheme,
                                   schemeSecret: config.schemeSecret,
                                   srcPkg: WearEngineConfig.phonePackage,
                                   destPkg: WearEngineConfig.watchPackage,
+                                  ulink: ulinkType,
                                   completion: { ok, code in done((ok, code)) })
         }
     }
