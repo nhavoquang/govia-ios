@@ -35,7 +35,10 @@ struct MapFeatures {
 /// Fetches the roads around a route from OpenStreetMap (Overpass API), so the watch can draw
 /// a small vector map. Data © OpenStreetMap contributors, ODbL.
 struct RoadsService {
-    var endpoint = URL(string: "https://overpass-api.de/api/interpreter")!
+    /// Public Overpass servers, tried in turn: each is rate limited and may answer 429/504 when busy.
+    var endpoints = [URL(string: "https://overpass-api.de/api/interpreter")!,
+                     URL(string: "https://overpass.private.coffee/api/interpreter")!,
+                     URL(string: "https://overpass.kumi.systems/api/interpreter")!]
 
     static func roadClass(_ highway: String) -> Int {
         switch highway {
@@ -70,18 +73,30 @@ struct RoadsService {
         out geom;
         """
 
-        var request = URLRequest(url: endpoint)
-        request.httpMethod = "POST"
-        request.setValue(HTTP.userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._*")
         let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
-        request.httpBody = Data(("data=" + encoded).utf8)
-        request.timeoutInterval = 20
-
-        let (data, _) = try await URLSession.shared.data(for: request)
-        return try Self.parse(data)
+        var lastError: Error = URLError(.cannotLoadFromNetwork)
+        for endpoint in endpoints {
+            do {
+                var request = URLRequest(url: endpoint)
+                request.httpMethod = "POST"
+                request.setValue(HTTP.userAgent, forHTTPHeaderField: "User-Agent")
+                request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+                request.httpBody = Data(("data=" + encoded).utf8)
+                request.timeoutInterval = 25
+                let (data, response) = try await URLSession.shared.data(for: request)
+                // A busy server answers 429/504 with an HTML page: treat that as a failure and try the next one.
+                if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                    throw URLError(.badServerResponse, userInfo: [NSLocalizedDescriptionKey: "\(endpoint.host ?? "overpass") HTTP \(http.statusCode)"])
+                }
+                return try Self.parse(data)
+            } catch {
+                lastError = error
+                if Task.isCancelled { throw error }
+            }
+        }
+        throw lastError
     }
 
     /// "50" → 50, "50 mph" → 80; "VN:urban", "none", "signals"... → nil.

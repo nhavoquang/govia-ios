@@ -352,7 +352,13 @@ final class NavModel: ObservableObject {
             // The rider is waiting off route: give Overpass a few seconds, else reuse the last map.
             features = await featuresQuickly(along: result.coordinates, seconds: 6) ?? lastFeatures
         } else {
-            features = (try? await roadsService.features(along: result.coordinates)) ?? MapFeatures()
+            do {
+                features = try await roadsService.features(along: result.coordinates)
+                watchLink.diag("roads \(features.roads.count) water \(features.water.count)")
+            } catch {
+                features = MapFeatures()
+                watchLink.diag("roads failed: \(error.localizedDescription)")
+            }
         }
         mapPending = false
         if Task.isCancelled { return }
