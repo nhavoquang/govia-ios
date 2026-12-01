@@ -191,8 +191,13 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
             // Never keep long values (secrets travel in some URLs): cut each line.
             let short = String(line.prefix(160))
             self.sdkLog.append(short)
-            if self.sdkLog.count > 8 { self.sdkLog.removeFirst(self.sdkLog.count - 8) }
+            if self.sdkLog.count > 14 { self.sdkLog.removeFirst(self.sdkLog.count - 14) }
         }
+    }
+    /// TEMPORARY diagnostics shown on the Watch screen while debugging the link.
+    func diag(_ text: String) {
+        sdkLog.append("[GV] " + text)
+        if sdkLog.count > 14 { sdkLog.removeFirst(sdkLog.count - 14) }
     }
     private var watchFingerprint: String {
         let variants = config.fingerprintVariants
@@ -288,6 +293,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     private func waitForWatchApp(name: String, seconds: Double) async -> Bool {
         let deadline = Date().addingTimeInterval(seconds)
         var code = await pingApp()
+        diag("ping \(WearEngineConfig.watchPackage) -> \(code)")
         if code == 16 || code == 17 || code == 4 {
             // The watch reconnected or changed: look it up again once.
             let (again, _) = await findWatch()
@@ -298,6 +304,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
             statusText = L("Hãy mở GoVia trên đồng hồ (màn hình chính)...", "Open GoVia on the watch (home screen)...")
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             code = await pingApp()
+            diag("ping #\(Int(Date().timeIntervalSinceNow)) -> \(code)")
         }
         if WatchStatus.isPermissionError(code) { setAuthorized(false) }
         appReachable = code == 0 || code == 202 || code == 207
@@ -329,7 +336,13 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         }
         isBusy = true
         defer { isBusy = false }
-        guard await waitForWatchApp(name: name, seconds: 12) else {
+        let reachable = await waitForWatchApp(name: name, seconds: 12)
+        // TEMPORARY: try one real send even when ping says "not opened", to see the true code.
+        if !reachable {
+            let probe = await sendOne("{\"t\":\"probe\"}")
+            diag("probe send fp=\(watchFingerprint.prefix(8))… len=\(watchFingerprint.count) -> \(probe)")
+        }
+        guard reachable else {
             throw WatchLinkError.notReady(statusText + Self.openHint)
         }
 

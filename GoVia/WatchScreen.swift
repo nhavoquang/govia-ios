@@ -60,7 +60,7 @@ struct WatchScreen: View {
                     .multilineTextAlignment(.center)
             }
 
-            if !link.sdkLog.isEmpty && !link.isAuthorized {
+            if !link.sdkLog.isEmpty {
                 Text(link.sdkLog.joined(separator: "\n"))
                     .font(.system(size: 10, design: .monospaced))
                     .foregroundStyle(.secondary)
