@@ -35,6 +35,20 @@ struct WearEngineConfig {
     /// lower-case hex or colons, so the app tries each and remembers the one that works.
     var fingerprintVariants: [String] {
         let hex = watchFingerprint.filter { $0.isHexDigit }
+        // 130 hex digits = the signing key's raw EC point (04 + X + Y). Huawei's lite-wearable fingerprint
+        // is "<package>_<Base64 of that point>" (Wear Engine docs, "Obtaining a Signing Certificate
+        // Fingerprint on the Wearable Device"), so the app builds it from the hex (no '/' or '=' in secrets).
+        if hex.count == 130 {
+            var bytes: [UInt8] = []
+            var i = hex.startIndex
+            while i < hex.endIndex {
+                let j = hex.index(i, offsetBy: 2)
+                if let b = UInt8(hex[i..<j], radix: 16) { bytes.append(b) }
+                i = j
+            }
+            let b64 = Data(bytes).base64EncodedString()
+            return [WearEngineConfig.watchPackage + "_" + b64, b64]
+        }
         guard hex.count == 64 else { return [watchFingerprint] }
         let upper = hex.uppercased()
         var pairs: [String] = []
