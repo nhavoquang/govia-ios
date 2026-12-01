@@ -306,7 +306,9 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         watchName = name
         await connectWatchLink()
         registerReceiverIfNeeded()
-        return await waitForWatchApp(name: name, seconds: 0)
+        // The first ping right after connecting often says 201 and the next says 202: keep asking
+        // for a few seconds so one tap is enough.
+        return await waitForWatchApp(name: name, seconds: 8)
     }
 
     /// Pings the watch app; with `seconds` > 0 keeps asking while it is installed but not open.
