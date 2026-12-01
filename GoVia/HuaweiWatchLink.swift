@@ -340,20 +340,17 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         isBusy = true
         defer { isBusy = false }
         let reachable = await waitForWatchApp(name: name, seconds: 12)
-        // TEMPORARY: try one real send even when ping says "not opened", to see the true code.
-        if !reachable {
-            let probe = await sendOne("{\"t\":\"probe\"}")
-            diag("probe send fp=\(watchFingerprint.prefix(8))… len=\(watchFingerprint.count) -> \(probe)")
-        }
-        guard reachable else {
-            throw WatchLinkError.notReady(statusText + Self.openHint)
-        }
+        // Ping only says whether Wear Engine sees a registered receiver (a ping carries no fingerprints,
+        // so it can say 201 even though a send with fingerprints would arrive): try the real send and
+        // let its own code decide.
+        if !reachable { diag("ping not 202: sending anyway") }
 
         let coreCount = Self.routeMessageCount(messages)
         var report = WatchSendReport(sent: 0, total: messages.count, routeDelivered: false, extrasFailed: 0)
         for (index, message) in messages.enumerated() {
             statusText = L("Đang gửi \(index + 1)/\(messages.count)...", "Sending \(index + 1)/\(messages.count)...")
             let code = await sendWithRetry(message)
+            if index == 0 { diag("send #1 -> \(code) fp=\(watchFingerprint.prefix(8))… len=\(watchFingerprint.count)") }
             if code == 0 || code == 207 {
                 report.sent += 1
             } else if index < coreCount {
