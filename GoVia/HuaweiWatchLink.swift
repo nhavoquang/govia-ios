@@ -285,6 +285,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
             return false
         }
         watchName = name
+        await connectWatchLink()
         registerReceiverIfNeeded()
         return await waitForWatchApp(name: name, seconds: 0)
     }
@@ -298,7 +299,9 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
             // The watch reconnected or changed: look it up again once.
             let (again, _) = await findWatch()
             if let again { watchName = again }
+            if code == 16 { await connectWatchLink() }
             code = await pingApp()
+            diag("ping again -> \(code)")
         }
         while code == 201 && Date() < deadline {
             statusText = L("Hãy mở GoVia trên đồng hồ (màn hình chính)...", "Open GoVia on the watch (home screen)...")
@@ -437,6 +440,13 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         await bridgeCall(timeout: 10, fallback: (nil, WatchStatus.timeout)) { done in
             GoViaWearBridge.findWatch(completion: { name, code in done((name, code)) })
         }
+    }
+
+    private func connectWatchLink() async {
+        let r: (Int, String) = await bridgeCall(timeout: 15, fallback: (WatchStatus.timeout, "timeout")) { done in
+            GoViaWearBridge.connectWatch(completion: { code, info in done((code, info)) })
+        }
+        diag("connect \(r.0): \(r.1)")
     }
 
     private func pingApp() async -> Int {

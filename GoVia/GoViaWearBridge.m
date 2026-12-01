@@ -7,6 +7,9 @@
 #define GOVIA_HAS_WEAR_ENGINE 0
 #endif
 
+#import <objc/runtime.h>
+#import <objc/message.h>
+
 #if GOVIA_HAS_WEAR_ENGINE
 static WESDevice *gWatch = nil;
 
@@ -105,6 +108,43 @@ static void FNMain(dispatch_block_t block) {
     }];
 #else
     completion(nil, -1);
+#endif
+}
+
++ (void)connectWatch:(void (^)(NSInteger, NSString *))completion {
+#if GOVIA_HAS_WEAR_ENGINE
+    if (gWatch == nil) {
+        completion(4, @"no watch");
+        return;
+    }
+    id client = [HiWear getDeviceClient];
+    NSNumber *state = [gWatch valueForKey:@"connectState"];
+    NSString *before = [NSString stringWithFormat:@"state=%@ isConn=%d", state, (int)[gWatch isConnected]];
+    // The header was not available when this was written: look the connect method up at run time.
+    NSArray<NSString *> *names = @[@"connect:callback:", @"connect:completion:", @"connectDevice:callback:",
+                                   @"connect:connectCallback:", @"connect:block:"];
+    SEL found = NULL;
+    for (NSString *n in names) {
+        if ([client respondsToSelector:NSSelectorFromString(n)]) { found = NSSelectorFromString(n); break; }
+    }
+    if (found == NULL) {
+        NSMutableArray *all = [NSMutableArray array];
+        unsigned int count = 0;
+        Method *list = class_copyMethodList([client class], &count);
+        for (unsigned int i = 0; i < count; i++) {
+            [all addObject:NSStringFromSelector(method_getName(list[i]))];
+        }
+        free(list);
+        completion(-2, [NSString stringWithFormat:@"%@; no connect selector; methods: %@", before, [all componentsJoinedByString:@" "]]);
+        return;
+    }
+    void (^cb)(NSInteger, NSInteger) = ^(NSInteger status, NSInteger connectState) {
+        NSString *info = [NSString stringWithFormat:@"%@ -> %@ status=%ld state=%ld", before, NSStringFromSelector(found), (long)status, (long)connectState];
+        FNMain(^{ completion(status, info); });
+    };
+    ((void (*)(id, SEL, id, id))objc_msgSend)(client, found, gWatch, cb);
+#else
+    completion(-1, @"no sdk");
 #endif
 }
 

@@ -29,6 +29,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// Finds the paired watch (connected one first) and remembers it for later calls.
 + (void)findWatch:(void (^)(NSString * _Nullable name, NSInteger code))completion NS_SWIFT_NAME(findWatch(completion:));
 
+/// Asks the SDK to connect the remembered watch (the Huawei sample calls this before ping/send).
+/// `info` names the SDK method used and the watch's connect state, for the on-screen log.
++ (void)connectWatch:(void (^)(NSInteger code, NSString *info))completion NS_SWIFT_NAME(connectWatch(completion:));
+
 /// Asks whether the watch app is installed/running. Codes: 200 not installed, 201 not running, 202 running.
 + (void)pingWatchAppSrcPkg:(NSString *)srcPkg
                    destPkg:(NSString *)destPkg
