@@ -121,7 +121,7 @@ static void FNMain(dispatch_block_t block) {
     NSNumber *state = [gWatch valueForKey:@"connectState"];
     NSString *before = [NSString stringWithFormat:@"state=%@ isConn=%d", state, (int)[gWatch isConnected]];
     // The header was not available when this was written: look the connect method up at run time.
-    NSArray<NSString *> *names = @[@"connect:callback:", @"connect:completion:", @"connectDevice:callback:",
+    NSArray<NSString *> *names = @[@"connectDevice:connectCallback:", @"connect:callback:", @"connect:completion:",
                                    @"connect:connectCallback:", @"connect:block:"];
     SEL found = NULL;
     for (NSString *n in names) {
