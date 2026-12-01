@@ -56,6 +56,9 @@ final class NavModel: ObservableObject {
     private var lastFeatures = MapFeatures()
     /// A send that was asked for while another one was running; sent as soon as that one ends.
     private var pendingSend = false
+    /// True while the roads around the route are still being fetched: a send now would leave the watch map empty.
+    private var mapPending = false
+    private var sendWhenMapReady = false
 
     init() {
         watchLink.onMessage = { [weak self] text in
@@ -342,6 +345,7 @@ final class NavModel: ObservableObject {
             packed?.mode = mode.rawValue
             return packed
         }
+        mapPending = true
         watchRoute = pack(MapFeatures())
         let features: MapFeatures
         if isReroute {
@@ -350,12 +354,14 @@ final class NavModel: ObservableObject {
         } else {
             features = (try? await roadsService.features(along: result.coordinates)) ?? MapFeatures()
         }
+        mapPending = false
         if Task.isCancelled { return }
         if !features.roads.isEmpty { lastFeatures = features }
         if !features.roads.isEmpty || !features.water.isEmpty, let full = pack(features) {
             watchRoute = full
         }
-        if thenSend && watchRoute != nil {
+        if (thenSend || sendWhenMapReady) && watchRoute != nil {
+            sendWhenMapReady = false
             sendToWatch()
         }
     }
@@ -390,6 +396,12 @@ final class NavModel: ObservableObject {
 
     func sendToWatch() {
         guard let watchRoute else { return }
+        // Roads for the watch map are still loading: send as soon as they are here.
+        if mapPending {
+            sendWhenMapReady = true
+            sendStatus = L("Đang tải đường phố cho bản đồ đồng hồ, sẽ gửi ngay sau đó...", "Loading roads for the watch map, sending right after...")
+            return
+        }
         // Two sends at once would interleave their packets on the watch and break both routes.
         if isSending {
             pendingSend = true
@@ -400,6 +412,8 @@ final class NavModel: ObservableObject {
         // Settings go first so the watch applies the theme and zoom before drawing the route.
         let messages = [watchSettings.message] + WatchPacker.messages(for: watchRoute, routeId: routeId)
         let bytes = messages.reduce(0) { $0 + $1.utf8.count }
+        func count(_ kind: String) -> Int { messages.filter { $0.hasPrefix("{\"t\":\"" + kind + "\"") }.count }
+        watchLink.diag("packets total \(messages.count) roads \(count("roads")) water \(count("water")) names \(count("names"))")
         isSending = true
         let useWatch = watchLink.canUse
         // The watch acks right after "end", often while map detail is still being sent.
