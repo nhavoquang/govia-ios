@@ -19,7 +19,9 @@ targets:
       - target: GoViaShare
       # Downloaded by scripts/fetch-wearengine-sdk.sh (not committed).
       - framework: Vendor/WearEngineSDK.xcframework
-        embed: true
+        # Static library: it is linked into the app binary. Embedding it would put a non-dylib
+        # in Frameworks/, which cannot be code-signed (Sideloadly: 0xe800801c).
+        embed: false
     info:
       path: GoVia/Info.plist
       properties:

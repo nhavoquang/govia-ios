@@ -168,17 +168,18 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     private var receiverPending = false
     private static let authKey = "wearEngine.authorized.v1"
     private static let fingerprintKey = "wearEngine.fingerprintVariant.v1"
-    private static let authVariantKey = "wearEngine.authVariant.v2"
+    private static let authVariantKey = "wearEngine.authVariant.v3"
     /// Which spelling of the watch fingerprint / callback scheme is in use (see WearEngineConfig).
     private var fingerprintVariant = UserDefaults.standard.integer(forKey: fingerprintKey) {
         didSet { UserDefaults.standard.set(fingerprintVariant, forKey: Self.fingerprintKey) }
     }
     /// Which way of asking Huawei Health for permission is in use: 0 = Global ulink + bare scheme,
-    /// 1 = Global ulink + "scheme://callback", 2/3 = the same two without ulink (old scheme jump).
+    /// 1 = Global ulink + "scheme://callback". The old scheme jump (no ulink) never shows the
+    /// permission page on current Huawei Health, so it is not used.
     private var authVariant = UserDefaults.standard.integer(forKey: authVariantKey) {
         didSet { UserDefaults.standard.set(authVariant, forKey: Self.authVariantKey) }
     }
-    private var authVariantCount: Int { config.schemeVariants.count * 2 }
+    private var authVariantCount: Int { config.schemeVariants.count }
     /// Last lines the Wear Engine SDK logged (URL it opened, "app version low", ...), newest last.
     @Published private(set) var sdkLog: [String] = []
     private var logStarted = false
@@ -201,9 +202,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         let variants = config.schemeVariants
         return variants[authVariant % variants.count]
     }
-    private var ulinkType: Int {
-        (authVariant / config.schemeVariants.count) % 2 == 0 ? 1 /* Global */ : 0
-    }
+    private var ulinkType: Int { 1 /* Global */ }
     /// Codes that can mean the watch app's fingerprint was written in a form Huawei does not match.
     private static let fingerprintCodes: Set<Int> = [206, 216]
 
