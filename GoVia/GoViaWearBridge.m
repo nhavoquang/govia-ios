@@ -10,6 +10,14 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 
+static void FNMain(dispatch_block_t block) {
+    if ([NSThread isMainThread]) {
+        block();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), block);
+    }
+}
+
 #if GOVIA_HAS_WEAR_ENGINE
 static WESDevice *gWatch = nil;
 static void (^gIncomingHandler)(NSString *) = nil;
@@ -64,14 +72,6 @@ static WESIdentityInfo *FNIdentity(NSString *pkg, NSString *fp) {
     return info;
 }
 #endif
-
-static void FNMain(dispatch_block_t block) {
-    if ([NSThread isMainThread]) {
-        block();
-    } else {
-        dispatch_async(dispatch_get_main_queue(), block);
-    }
-}
 
 @implementation GoViaWearBridge
 
