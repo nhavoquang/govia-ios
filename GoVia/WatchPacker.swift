@@ -504,6 +504,100 @@ enum WatchPacker {
         return all
     }
 
+    // MARK: Live Streaming (`pos` & `vp`)
+
+    /// Single ~100-byte live GPS packet (`{"t":"pos","id":N,"ll":[lat,lon],"v":kmh,"h":deg,"a":acc}`).
+    static func positionMessage(location: CLLocation, routeId: Int) -> String {
+        let lat = String(format: "%.6f", location.coordinate.latitude)
+        let lon = String(format: "%.6f", location.coordinate.longitude)
+        let kmh = location.speed >= 0 ? Int((location.speed * 3.6).rounded()) : 0
+        let heading = location.course >= 0 && location.speed > 0.8 ? Int(location.course.rounded()) % 360 : -1
+        let acc = max(1, Int(location.horizontalAccuracy.rounded()))
+        return "{\"t\":\"pos\",\"id\":\(routeId),\"ll\":[\(lat),\(lon)],\"v\":\(kmh),\"h\":\(heading),\"a\":\(acc)}"
+    }
+
+    /// Clips `features` to a compact sliding window (~320 m radius, biased 80 m ahead along `heading`)
+    /// and packs into a single `{"t":"vp","id":N,"r":"...","w":"..."}` packet (<= 900 bytes) so the watch
+    /// replaces `nav.roads` / `nav.water` in-place without accumulating whole-trip geometry in RAM.
+    static func viewportMessage(features: MapFeatures, origin: CLLocationCoordinate2D,
+                                center: CLLocationCoordinate2D, heading: Double?, routeId: Int,
+                                radius: Double = 320) -> String? {
+        var (cx, cy) = project(center, origin: origin)
+        if let heading, heading >= 0 {
+            let rad = heading * .pi / 180
+            cx += sin(rad) * 80
+            cy += cos(rad) * 80
+        }
+        let minX = cx - radius, maxX = cx + radius
+        let minY = cy - radius, maxY = cy + radius
+
+        // Clip each road polyline to the local box and sort major roads + closest to center first.
+        var candidates: [(cls: Int, dist: Double, pts: [[Int]])] = []
+        for road in features.roads where road.points.count >= 2 {
+            let projected = road.points.map { project($0, origin: origin) }
+            var current: [(Double, Double)] = []
+            func flush() {
+                guard current.count >= 2 else { current.removeAll(keepingCapacity: true); return }
+                let idx = simplifyIndices(current, tolerance: 6)
+                guard idx.count >= 2 else { current.removeAll(keepingCapacity: true); return }
+                let simplified = idx.map { current[$0] }
+                var best = Double.greatestFiniteMagnitude
+                for p in simplified { best = min(best, hypot(p.0 - cx, p.1 - cy)) }
+                let ints = simplified.prefix(24).map { [Int($0.0.rounded()), Int($0.1.rounded())] }
+                if ints.count >= 2 {
+                    candidates.append((min(3, max(0, road.cls)), best - Double(road.cls) * 60, ints))
+                }
+                current.removeAll(keepingCapacity: true)
+            }
+            for i in 0..<projected.count {
+                let p = projected[i]
+                let inside = p.0 >= minX && p.0 <= maxX && p.1 >= minY && p.1 <= maxY
+                if inside {
+                    if current.isEmpty, i > 0 { current.append(projected[i - 1]) }
+                    current.append(p)
+                } else if !current.isEmpty {
+                    current.append(p)
+                    flush()
+                }
+            }
+            flush()
+        }
+        candidates.sort { $0.dist < $1.dist }
+
+        // Clip water polygons to the same window (coarse budget so `vp` stays a single <900B packet).
+        let boxCorners = [(minX, minY), (maxX, maxY)]
+        let clippedWater = water(features.water, origin: origin, around: boxCorners, margin: 0, maxPoints: 70)
+        var waterZ = ""
+        if let firstWater = encodeWater(clippedWater, routeId: routeId).first,
+           let zRange = firstWater.range(of: "\"z\":\""),
+           let endQuote = firstWater[zRange.upperBound...].firstIndex(of: "\"") {
+            let candidateZ = String(firstWater[zRange.upperBound..<endQuote])
+            if candidateZ.count <= 220 { waterZ = candidateZ }
+        }
+
+        let roadCharBudget = maxMessageBytes - 64 - waterZ.count
+        var roadZ = ""
+        var prev = (0, 0)
+        var usedPoints = 0
+        for item in candidates where usedPoints < 200 {
+            var piece = encodeInt(item.cls) + encodeInt(item.pts.count)
+            var p = prev
+            for pt in item.pts {
+                piece += encodeInt(pt[0] - p.0) + encodeInt(pt[1] - p.1)
+                p = (pt[0], pt[1])
+            }
+            if roadZ.count + piece.count > roadCharBudget { break }
+            roadZ += piece
+            prev = p
+            usedPoints += item.pts.count
+        }
+        guard !roadZ.isEmpty || !waterZ.isEmpty else { return nil }
+        if waterZ.isEmpty {
+            return "{\"t\":\"vp\",\"id\":\(routeId),\"r\":\"\(roadZ)\"}"
+        }
+        return "{\"t\":\"vp\",\"id\":\(routeId),\"r\":\"\(roadZ)\",\"w\":\"\(waterZ)\"}"
+    }
+
     // MARK: Compact integers (zigzag + 5-bit varint, 64-char alphabet)
 
     private static let alphabet = Array("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_")

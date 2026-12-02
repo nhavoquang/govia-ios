@@ -307,4 +307,25 @@ final class WatchProtocolTests: XCTestCase {
         XCTAssertFalse(names.contains("Ngõ Nhỏ"))
         XCTAssertTrue(names.contains("Tràng Tiền"))
     }
+
+    func testLivePositionAndViewportMessagesStayCompactAndValid() throws {
+        let loc = CLLocation(coordinate: coord(120, 80), altitude: 5, horizontalAccuracy: 8,
+                             verticalAccuracy: 10, course: 90, speed: 9.5, timestamp: Date())
+        let pos = WatchPacker.positionMessage(location: loc, routeId: 12)
+        XCTAssertLessThanOrEqual(pos.utf8.count, 140)
+        let posObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(pos.utf8)) as? [String: Any])
+        XCTAssertEqual(posObj["t"] as? String, "pos")
+        XCTAssertEqual(posObj["id"] as? Int, 12)
+        XCTAssertEqual(posObj["v"] as? Int, 34)
+        XCTAssertEqual(posObj["h"] as? Int, 90)
+
+        let vp = try XCTUnwrap(WatchPacker.viewportMessage(features: fixtureFeatures(), origin: origin,
+                                                           center: loc.coordinate, heading: 90, routeId: 12))
+        print("GOVIA_MSG " + pos)
+        print("GOVIA_MSG " + vp)
+        XCTAssertLessThanOrEqual(vp.utf8.count, WatchPacker.maxMessageBytes)
+        let vpObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(vp.utf8)) as? [String: Any])
+        XCTAssertEqual(vpObj["t"] as? String, "vp")
+        XCTAssertFalse((vpObj["r"] as? String ?? "").isEmpty)
+    }
 }

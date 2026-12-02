@@ -13,14 +13,15 @@ final class WatchKeepAlive: NSObject {
     private let manager = CLLocationManager()
     private(set) var isActive = false
     private(set) var lastLocation: CLLocation?
+    /// Called on every valid GPS fix while active so `NavModel` can stream position & local map slices to the watch.
+    var onLocation: ((CLLocation) -> Void)?
     private var stopTask: Task<Void, Never>?
 
     override init() {
         super.init()
         manager.delegate = self
-        // The watch has its own GPS; the phone only needs to stay awake, so keep this light.
-        manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
-        manager.distanceFilter = 20
+        manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
+        manager.distanceFilter = 4
         manager.activityType = .automotiveNavigation
         manager.pausesLocationUpdatesAutomatically = false
     }
@@ -57,7 +58,10 @@ final class WatchKeepAlive: NSObject {
 extension WatchKeepAlive: CLLocationManagerDelegate {
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let last = locations.last else { return }
-        Task { @MainActor in self.lastLocation = last }
+        Task { @MainActor in
+            self.lastLocation = last
+            self.onLocation?(last)
+        }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {}

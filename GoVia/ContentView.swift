@@ -41,6 +41,9 @@ struct ContentView: View {
             location.start()
             if let mode = TravelMode(rawValue: defaultMode) { nav.mode = mode }
         }
+        .onChange(of: location.location) { loc in
+            if let loc { nav.streamWatchLocation(loc) }
+        }
         .onOpenURL { url in
             if url.scheme == "govia" {
                 tab = .map

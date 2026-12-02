@@ -59,10 +59,18 @@ final class NavModel: ObservableObject {
     /// True while the roads around the route are still being fetched: a send now would leave the watch map empty.
     private var mapPending = false
     private var sendWhenMapReady = false
+    /// Live phone -> watch GPS (`pos`) and sliding viewport (`vp`) state for the active watch trip.
+    private var activeWatchRouteId: Int?
+    private var lastLivePosSentAt: Date = .distantPast
+    private var lastViewportCenter: CLLocation?
+    private var lastLiveLocation: CLLocation?
 
     init() {
         watchLink.onMessage = { [weak self] text in
             self?.handleWatchMessage(text)
+        }
+        keepAlive.onLocation = { [weak self] location in
+            self?.streamWatchLocation(location)
         }
         guidance.onReroute = { [weak self] location in
             guard let self else { return }
@@ -89,10 +97,15 @@ final class NavModel: ObservableObject {
             lastAckedId = id
             if !isSending { sendStatus = L("Đồng hồ đã nhận đủ lộ trình.", "The watch received the whole route.") }
         case "started":
+            if let id = object["id"] as? Int { activeWatchRouteId = id }
             sendStatus = L("Đồng hồ đang chỉ đường.", "The watch is navigating.")
             watchNavigating = true
+            lastViewportCenter = nil
             keepAlive.start(expectedSeconds: route?.duration ?? 3600)
             ActiveTrip.save(destination: destination, name: destinationName, mode: mode)
+            if let loc = lastLiveLocation ?? keepAlive.lastLocation {
+                streamWatchLocation(loc, force: true)
+            }
         case "arrived":
             sendStatus = L("Đồng hồ báo đã đến nơi.", "The watch says you have arrived.")
             endWatchTrip()
@@ -213,8 +226,37 @@ final class NavModel: ObservableObject {
 
     private func endWatchTrip() {
         watchNavigating = false
+        activeWatchRouteId = nil
+        lastViewportCenter = nil
         keepAlive.stop()
         ActiveTrip.clear()
+    }
+
+    /// Feeds live iPhone GPS fixes (from `LocationManager` in foreground or `WatchKeepAlive` in background)
+    /// to the watch at ~1 Hz (`pos`) plus a compact local map window (`vp`) every ~180 m moved.
+    func streamWatchLocation(_ location: CLLocation, force: Bool = false) {
+        guard location.horizontalAccuracy >= 0, location.horizontalAccuracy <= 65 else { return }
+        lastLiveLocation = location
+        guard let routeId = activeWatchRouteId, watchLink.canUse, !isSending else { return }
+        let now = Date()
+        guard force || now.timeIntervalSince(lastLivePosSentAt) >= 1.0 else { return }
+        lastLivePosSentAt = now
+
+        var packets: [String] = [WatchPacker.positionMessage(location: location, routeId: routeId)]
+        if let origin = watchRoute?.origin,
+           !lastFeatures.roads.isEmpty,
+           (force || lastViewportCenter == nil || location.distance(from: lastViewportCenter!) >= 180) {
+            let heading = location.course >= 0 && location.speed > 0.8 ? location.course : nil
+            if let vp = WatchPacker.viewportMessage(features: lastFeatures, origin: origin,
+                                                    center: location.coordinate, heading: heading,
+                                                    routeId: routeId) {
+                packets.append(vp)
+                lastViewportCenter = location
+            }
+        }
+        Task {
+            _ = await watchLink.sendLive(packets)
+        }
     }
 
     func clear() {
@@ -433,6 +475,11 @@ final class NavModel: ObservableObject {
                 if useWatch {
                     let report = try await watchLink.send(messages)
                     if report.sent > 0 { watchSettings.markSynced() }
+                    if report.routeDelivered {
+                        activeWatchRouteId = routeId
+                        lastViewportCenter = nil
+                        keepAlive.start(expectedSeconds: route?.duration ?? 3600)
+                    }
                     let missing = report.extrasFailed == 0 ? "" : L(" (thiếu \(report.extrasFailed) gói chi tiết bản đồ)", " (\(report.extrasFailed) map detail packets missing)")
                     if lastAckedId == routeId {
                         sendStatus = L("Đồng hồ đã nhận đủ lộ trình", "The watch received the whole route") + missing + "."

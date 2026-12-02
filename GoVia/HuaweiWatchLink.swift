@@ -185,6 +185,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     let config = WearEngineConfig.fromBundle()
     private var receiverRegistered = false
     private var receiverPending = false
+    private var liveBusy = false
     private static let authKey = "wearEngine.authorized.v1"
     private static let fingerprintKey = "wearEngine.fingerprintVariant.v1"
     private static let authVariantKey = "wearEngine.authVariant.v3"
@@ -396,6 +397,23 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
             ? L("Đã gửi lộ trình sang \(watchName ?? "đồng hồ")", "Route sent to \(watchName ?? "the watch")")
             : L("Đã gửi lộ trình, thiếu \(report.extrasFailed) gói chi tiết bản đồ", "Route sent, \(report.extrasFailed) map detail packets missing")
         return report
+    }
+
+    /// Sends lightweight live navigation packets (`pos`, `vp`) without pinging or blocking route transfers.
+    /// Returns true if all packets were delivered; drops cleanly if the BLE channel is already busy.
+    @discardableResult
+    func sendLive(_ messages: [String]) async -> Bool {
+        guard canUse, isAuthorized, watchName != nil, !isBusy, !liveBusy, !messages.isEmpty else { return false }
+        liveBusy = true
+        defer { liveBusy = false }
+        for message in messages {
+            if isBusy { return false }
+            let code = await sendOne(message)
+            if code != 0 && code != 207 {
+                return false
+            }
+        }
+        return true
     }
 
     static var openHint: String { L(". Giữ GoVia mở ở màn hình chính trên đồng hồ rồi gửi lại.", ". Keep GoVia open on its home screen on the watch and send again.") }
