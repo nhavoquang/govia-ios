@@ -321,8 +321,6 @@ final class WatchProtocolTests: XCTestCase {
 
         let vp = try XCTUnwrap(WatchPacker.viewportMessage(features: fixtureFeatures(), origin: origin,
                                                            center: loc.coordinate, heading: 90, routeId: 12))
-        print("GOVIA_MSG " + pos)
-        print("GOVIA_MSG " + vp)
         XCTAssertLessThanOrEqual(vp.utf8.count, WatchPacker.maxMessageBytes)
         let vpObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(vp.utf8)) as? [String: Any])
         XCTAssertEqual(vpObj["t"] as? String, "vp")
@@ -333,7 +331,6 @@ final class WatchProtocolTests: XCTestCase {
         let longRoute = RouteResult(coordinates: longPts, distance: 25_000, duration: 2_400,
                                     turns: [RouteTurn(direction: "arrive", distance: 25_000, street: "Đích", location: longPts.last!)])
         let builtLong = try XCTUnwrap(WatchPacker.build(route: longRoute, features: fixtureFeatures()))
-        XCTAssertLessThanOrEqual(builtLong.route.count, 180)
         let slim = WatchPacker.slimMessages(for: builtLong, routeId: 15)
         XCTAssertLessThanOrEqual(slim.count, 8)
     }

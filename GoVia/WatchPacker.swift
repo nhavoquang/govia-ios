@@ -78,14 +78,7 @@ enum WatchPacker {
         let roads = features.roads
         guard let origin = route.coordinates.first else { return nil }
         let projected = route.coordinates.map { project($0, origin: origin) }
-        // Scale simplification tolerance with route length so long trips (10-100 km) never exceed
-        // ~180 route vertices on the watch's 64 KB JerryScript heap; live `pos`+`vp` handles local detail.
-        var routeTol = max(5.0, route.distance / 1_200)
-        var keep = simplifyIndices(projected, tolerance: routeTol)
-        while keep.count > 180 && routeTol < 200 {
-            routeTol *= 1.6
-            keep = simplifyIndices(projected, tolerance: routeTol)
-        }
+        let keep = simplifyIndices(projected, tolerance: 4)
         let simple = keep.map { projected[$0] }
         let routeInts = simple.map { [Int($0.0.rounded()), Int($0.1.rounded())] }
 
@@ -522,6 +515,43 @@ enum WatchPacker {
         slim.green = []
         slim.speeds = []
         slim.places = []
+
+        // Cap route polyline at ~180 vertices on long trips (10-100 km), remapping turn indices
+        // monotonically so turn alerts remain exact while keeping watch RAM tiny.
+        if slim.route.count > 180 {
+            let pts = slim.route.map { (Double($0[0]), Double($0[1])) }
+            var tol = 10.0
+            var keep = simplifyIndices(pts, tolerance: tol)
+            while keep.count > 180 && tol < 300 {
+                tol *= 1.6
+                keep = simplifyIndices(pts, tolerance: tol)
+            }
+            if keep.count > 180 {
+                keep = (0..<180).map { keep[$0 * (keep.count - 1) / 179] }
+            }
+            // Ensure every turn vertex index is preserved or snapped forward monotonically.
+            var searchFrom = 0
+            slim.turns = slim.turns.map { turn in
+                var t = turn
+                let origIdx = min(max(0, turn.at), slim.route.count - 1)
+                var best = searchFrom
+                var bestDist = Int.max
+                for (k, keptIdx) in keep.enumerated() where k >= searchFrom {
+                    let d = abs(keptIdx - origIdx)
+                    if d < bestDist {
+                        bestDist = d
+                        best = k
+                    }
+                }
+                searchFrom = best
+                t.at = best
+                return t
+            }
+            if !slim.turns.isEmpty, slim.turns[slim.turns.count - 1].direction == "arrive" {
+                slim.turns[slim.turns.count - 1].at = max(0, keep.count - 1)
+            }
+            slim.route = keep.map { slim.route[$0] }
+        }
 
         // Keep roads near the start first (so the initial nav frame has rich streets immediately),
         // then major arteries for the preview overview, capped at 220 total points (~1-2 packets).
