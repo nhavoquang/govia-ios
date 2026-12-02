@@ -12,6 +12,50 @@
 
 #if GOVIA_HAS_WEAR_ENGINE
 static WESDevice *gWatch = nil;
+static void (^gIncomingHandler)(NSString *) = nil;
+static BOOL gHookedIncoming = NO;
+
+/// Watch Fit 4 / LiteOS firmware sends watch->phone P2P packets with `srcFingerPrint = nil`
+/// and `destFingerPrint = nil` (confirmed in WESP2P SDK logs). Huawei's `WESReceiverCallbackModel`
+/// compares `isEqualToString:` against non-nil fingerprints and silently drops the packet!
+/// Intercepting `handSendWithDeviceIdentify:p2pData:` on `WESP2PMessageCoreManager` delivers
+/// every `com.nhavo.govia -> com.nhavo.govia.ios` packet reliably while keeping original SDK flow.
+static void FNInstallIncomingHook(void) {
+    if (gHookedIncoming) {
+        return;
+    }
+    gHookedIncoming = YES;
+    Class cls = NSClassFromString(@"WESP2PMessageCoreManager");
+    SEL sel = NSSelectorFromString(@"handSendWithDeviceIdentify:p2pData:");
+    if (!cls || !sel) {
+        return;
+    }
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) {
+        return;
+    }
+    typedef void (*OrigFn)(id, SEL, id, id);
+    __block OrigFn orig = NULL;
+    IMP imp = imp_implementationWithBlock(^(id selfObj, id devId, WESP2PData *p2pData) {
+        if (p2pData != nil) {
+            NSString *src = p2pData.srcPkgName ?: @"";
+            if ([src isEqualToString:@"com.nhavo.govia"]) {
+                NSData *raw = p2pData.response ?: p2pData.payloadData;
+                if (raw.length > 0 && gIncomingHandler != nil) {
+                    NSString *txt = [[NSString alloc] initWithData:raw encoding:NSUTF8StringEncoding];
+                    if (txt.length > 0) {
+                        void (^cb)(NSString *) = gIncomingHandler;
+                        FNMain(^{ cb(txt); });
+                    }
+                }
+            }
+        }
+        if (orig != NULL) {
+            orig(selfObj, sel, devId, p2pData);
+        }
+    });
+    orig = (OrigFn)method_setImplementation(m, imp);
+}
 
 static WESIdentityInfo *FNIdentity(NSString *pkg, NSString *fp) {
     WESIdentityInfo *info = [[WESIdentityInfo alloc] init];
@@ -214,19 +258,21 @@ static void FNMain(dispatch_block_t block) {
         completion(4);
         return;
     }
+    gIncomingHandler = [onMessage copy];
+    FNInstallIncomingHook();
     __block BOOL reported = NO;
     [[HiWear getP2PClient] registerReceiver:gWatch
                                     srcInfo:FNIdentity(srcPkg, srcFp)
                                    destInfo:FNIdentity(destPkg, destFp)
                            receiverCallback:^(WearEngineServerErrorCode status, WESP2PMessage *message) {
-        NSData *data = message.data;
+        NSData *data = message.data ?: message.p2pData.response ?: message.p2pData.payloadData;
         NSString *text = data.length > 0 ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
         FNMain(^{
             if (!reported) {
                 reported = YES;
                 completion((NSInteger)status);
             }
-            if (text.length > 0) {
+            if (text.length > 0 && gIncomingHandler == nil) {
                 onMessage(text);
             }
         });

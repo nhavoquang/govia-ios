@@ -327,5 +327,14 @@ final class WatchProtocolTests: XCTestCase {
         let vpObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(vp.utf8)) as? [String: Any])
         XCTAssertEqual(vpObj["t"] as? String, "vp")
         XCTAssertFalse((vpObj["r"] as? String ?? "").isEmpty)
+
+        // Long routes (e.g. 25 km, 1200 points) stay small with slimMessages so LiteOS never OOMs.
+        let longPts = (0..<1200).map { coord(Double($0) * 20, Double(($0 % 3) * 18)) }
+        let longRoute = RouteResult(coordinates: longPts, distance: 25_000, duration: 2_400,
+                                    turns: [RouteTurn(direction: "arrive", distance: 25_000, street: "Đích", location: longPts.last!)])
+        let builtLong = try XCTUnwrap(WatchPacker.build(route: longRoute, features: fixtureFeatures()))
+        XCTAssertLessThanOrEqual(builtLong.route.count, 180)
+        let slim = WatchPacker.slimMessages(for: builtLong, routeId: 15)
+        XCTAssertLessThanOrEqual(slim.count, 8)
     }
 }

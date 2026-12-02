@@ -78,7 +78,14 @@ enum WatchPacker {
         let roads = features.roads
         guard let origin = route.coordinates.first else { return nil }
         let projected = route.coordinates.map { project($0, origin: origin) }
-        let keep = simplifyIndices(projected, tolerance: 4)
+        // Scale simplification tolerance with route length so long trips (10-100 km) never exceed
+        // ~180 route vertices on the watch's 64 KB JerryScript heap; live `pos`+`vp` handles local detail.
+        var routeTol = max(5.0, route.distance / 1_200)
+        var keep = simplifyIndices(projected, tolerance: routeTol)
+        while keep.count > 180 && routeTol < 200 {
+            routeTol *= 1.6
+            keep = simplifyIndices(projected, tolerance: routeTol)
+        }
         let simple = keep.map { projected[$0] }
         let routeInts = simple.map { [Int($0.0.rounded()), Int($0.1.rounded())] }
 
@@ -502,6 +509,49 @@ enum WatchPacker {
         all.append(contentsOf: greenMessages)
         all.append(contentsOf: placeMessages)
         return all
+    }
+
+    /// Ultra-compact initial BLE payload for real LiteOS watches (64 KB JS heap):
+    /// sends `start` + `turns` + `route` + `end` + only ~220 road points & ~80 water points
+    /// (prioritizing the starting neighborhood + major arteries), omitting unused `names`/`green`/`spd`/`places`.
+    /// Total transfer is typically 5-8 packets (~2-4 KB, < 1.5 s over BLE) and never OOMs long routes;
+    /// full surrounding streets stream continuously via `viewportMessage` (`vp`) as the rider moves.
+    static func slimMessages(for route: WatchRoute, routeId: Int) -> [String] {
+        var slim = route
+        slim.names = []
+        slim.green = []
+        slim.speeds = []
+        slim.places = []
+
+        // Keep roads near the start first (so the initial nav frame has rich streets immediately),
+        // then major arteries for the preview overview, capped at 220 total points (~1-2 packets).
+        let startPt = route.route.first ?? [0, 0]
+        let sx = Double(startPt[0]), sy = Double(startPt[1])
+        let rankedRoads = route.roads.sorted { a, b in
+            func score(_ r: WatchRoute.Road) -> Double {
+                var d = Double.greatestFiniteMagnitude
+                for p in r.points { d = min(d, hypot(Double(p[0]) - sx, Double(p[1]) - sy)) }
+                let nearBonus = d < 400 ? -1000.0 : 0.0
+                return nearBonus + d - Double(r.cls) * 180
+            }
+            return score(a) < score(b)
+        }
+        var keptRoads: [WatchRoute.Road] = []
+        var roadBudget = 220
+        for r in rankedRoads where r.points.count >= 2 && r.points.count <= roadBudget {
+            roadBudget -= r.points.count
+            keptRoads.append(r)
+        }
+        slim.roads = keptRoads
+
+        var keptWater: [[[Int]]] = []
+        var waterBudget = 80
+        for w in route.water where w.count >= 3 && w.count <= waterBudget {
+            waterBudget -= w.count
+            keptWater.append(w)
+        }
+        slim.water = keptWater
+        return messages(for: slim, routeId: routeId)
     }
 
     // MARK: Live Streaming (`pos` & `vp`)

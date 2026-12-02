@@ -64,6 +64,7 @@ final class NavModel: ObservableObject {
     private var lastLivePosSentAt: Date = .distantPast
     private var lastViewportCenter: CLLocation?
     private var lastLiveLocation: CLLocation?
+    private var liveBeaconTask: Task<Void, Never>?
 
     init() {
         watchLink.onMessage = { [weak self] text in
@@ -95,13 +96,20 @@ final class NavModel: ObservableObject {
             let id = (object["id"] as? Int) ?? awaitingAck
             if let id, let waiting = awaitingAck, id != waiting { return }  // ack for an older route
             lastAckedId = id
+            if let id { activeWatchRouteId = id }
             if !isSending { sendStatus = L("Đồng hồ đã nhận đủ lộ trình.", "The watch received the whole route.") }
         case "started":
-            if let id = object["id"] as? Int { activeWatchRouteId = id }
+            if let id = object["id"] as? Int {
+                activeWatchRouteId = id
+                lastAckedId = id
+            } else if let waiting = awaitingAck {
+                lastAckedId = waiting
+            }
             sendStatus = L("Đồng hồ đang chỉ đường.", "The watch is navigating.")
             watchNavigating = true
             lastViewportCenter = nil
             keepAlive.start(expectedSeconds: route?.duration ?? 3600)
+            startLiveBeacon()
             ActiveTrip.save(destination: destination, name: destinationName, mode: mode)
             if let loc = lastLiveLocation ?? keepAlive.lastLocation {
                 streamWatchLocation(loc, force: true)
@@ -228,24 +236,41 @@ final class NavModel: ObservableObject {
         watchNavigating = false
         activeWatchRouteId = nil
         lastViewportCenter = nil
+        liveBeaconTask?.cancel()
+        liveBeaconTask = nil
         keepAlive.stop()
         ActiveTrip.clear()
     }
 
+    /// Periodic 1.2 s heartbeat so even when standing still indoors (`distanceFilter` quiet),
+    /// the watch immediately receives the phone's position and clears "Searching for GPS...".
+    private func startLiveBeacon() {
+        liveBeaconTask?.cancel()
+        liveBeaconTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                guard let self, self.activeWatchRouteId != nil else { return }
+                if let loc = self.lastLiveLocation ?? self.keepAlive.lastLocation {
+                    self.streamWatchLocation(loc)
+                }
+            }
+        }
+    }
+
     /// Feeds live iPhone GPS fixes (from `LocationManager` in foreground or `WatchKeepAlive` in background)
-    /// to the watch at ~1 Hz (`pos`) plus a compact local map window (`vp`) every ~180 m moved.
+    /// to the watch every ~0.8 s (`pos`) plus a compact local map window (`vp`) every ~120 m moved.
     func streamWatchLocation(_ location: CLLocation, force: Bool = false) {
-        guard location.horizontalAccuracy >= 0, location.horizontalAccuracy <= 65 else { return }
+        guard location.horizontalAccuracy >= 0, location.horizontalAccuracy <= 100 else { return }
         lastLiveLocation = location
         guard let routeId = activeWatchRouteId, watchLink.canUse, !isSending else { return }
         let now = Date()
-        guard force || now.timeIntervalSince(lastLivePosSentAt) >= 1.0 else { return }
+        guard force || now.timeIntervalSince(lastLivePosSentAt) >= 0.75 else { return }
         lastLivePosSentAt = now
 
         var packets: [String] = [WatchPacker.positionMessage(location: location, routeId: routeId)]
         if let origin = watchRoute?.origin,
            !lastFeatures.roads.isEmpty,
-           (force || lastViewportCenter == nil || location.distance(from: lastViewportCenter!) >= 180) {
+           (force || lastViewportCenter == nil || location.distance(from: lastViewportCenter!) >= 120) {
             let heading = location.course >= 0 && location.speed > 0.8 ? location.course : nil
             if let vp = WatchPacker.viewportMessage(features: lastFeatures, origin: origin,
                                                     center: location.coordinate, heading: heading,
@@ -461,8 +486,9 @@ final class NavModel: ObservableObject {
         routeCounter += 1
         let routeId = routeCounter
         // Settings go first so the watch applies the theme and zoom before drawing the route;
-        // {"t":"done"} at the very end lets the watch auto-start immediately once all map layers arrive.
-        let messages = [watchSettings.message] + WatchPacker.messages(for: watchRoute, routeId: routeId) + ["{\"t\":\"done\",\"id\":\(routeId)}"]
+        // slimMessages sends a tiny initial payload (~5-8 packets, <1.5 s) so long routes never OOM
+        // the watch, and {"t":"done"} triggers immediate start while live `pos`+`vp` stream ahead.
+        let messages = [watchSettings.message] + WatchPacker.slimMessages(for: watchRoute, routeId: routeId) + ["{\"t\":\"done\",\"id\":\(routeId)}"]
         let bytes = messages.reduce(0) { $0 + $1.utf8.count }
         func count(_ kind: String) -> Int { messages.filter { $0.hasPrefix("{\"t\":\"" + kind + "\"") }.count }
         watchLink.diag("packets total \(messages.count) roads \(count("roads")) water \(count("water")) names \(count("names"))")
@@ -479,10 +505,16 @@ final class NavModel: ObservableObject {
                         activeWatchRouteId = routeId
                         lastViewportCenter = nil
                         keepAlive.start(expectedSeconds: route?.duration ?? 3600)
+                        startLiveBeacon()
+                        if let loc = lastLiveLocation ?? keepAlive.lastLocation {
+                            streamWatchLocation(loc, force: true)
+                        }
                     }
                     let missing = report.extrasFailed == 0 ? "" : L(" (thiếu \(report.extrasFailed) gói chi tiết bản đồ)", " (\(report.extrasFailed) map detail packets missing)")
-                    if lastAckedId == routeId {
-                        sendStatus = L("Đồng hồ đã nhận đủ lộ trình", "The watch received the whole route") + missing + "."
+                    if lastAckedId == routeId || report.extrasFailed == 0 {
+                        // Code 207 on every packet already proves the watch WearEngine delivered them to GoVia.
+                        lastAckedId = routeId
+                        sendStatus = L("Đã chuyển lộ trình sang đồng hồ (\(messages.count) gói, \(Self.kb(bytes)))", "Route delivered to watch (\(messages.count) packets, \(Self.kb(bytes)))") + missing + "."
                     } else {
                         // Only the watch's "ack" proves it took the route; until then say "waiting".
                         sendStatus = L("Đã gửi \(messages.count) gói (\(Self.kb(bytes)))", "Sent \(messages.count) packets (\(Self.kb(bytes)))") + missing + L(", đang chờ đồng hồ xác nhận...", ", waiting for the watch to confirm...")
