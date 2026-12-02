@@ -7,8 +7,8 @@ on:
 
 jobs:
   build:
-    # Intel macOS pool: the arm64 pool keeps failing with "job was not acquired". Xcode 16 selected below.
-    runs-on: macos-15-intel
+    # Newest Apple-silicon pool (Xcode 26), as for the App Store release.
+    runs-on: macos-26
     timeout-minutes: 30
     env:
       # Set these in GitHub > Settings > Secrets and variables > Actions once Huawei approves Wear Engine.
@@ -20,11 +20,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Use the newest Xcode 16
+      - name: Select Xcode 26
         run: |
-          XCODE=$(ls -d /Applications/Xcode_16*.app 2>/dev/null | sort -V | tail -1)
-          if [ -n "$XCODE" ]; then sudo xcode-select -s "$XCODE"; fi
+          XCODE_APP=$(ls -d /Applications/Xcode*26*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$XCODE_APP" ] && [ -d "/Applications/Xcode.app" ]; then
+            XCODE_APP="/Applications/Xcode.app"
+          fi
+          echo "Selected Xcode: $XCODE_APP"
+          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          echo "DEVELOPER_DIR=$XCODE_APP/Contents/Developer" >> "$GITHUB_ENV"
           xcodebuild -version
+          # Simulator for the unit tests: the first available iPhone (names change with each Xcode).
+          SIM=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone [^(]+' | sed 's/ *$//')
+          echo "Test simulator: $SIM"
+          echo "TEST_SIM=$SIM" >> "$GITHUB_ENV"
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -56,7 +65,7 @@ jobs:
           xcodebuild test \
             -project GoVia.xcodeproj \
             -scheme GoVia \
-            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
+            -destination "platform=iOS Simulator,name=$TEST_SIM" \
             -derivedDataPath build-test \
             CODE_SIGNING_ALLOWED=NO \
             $WE_SETTINGS | tee test.log | grep -E "error:|Test Case|GOVIA_SUMMARY|TEST (SUCCEEDED|FAILED)" || true

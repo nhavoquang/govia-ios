@@ -267,6 +267,7 @@ private struct OSRMResponse: Decodable {
 }
 
 enum HTTP {
-    /// Public OSM services ask for an identifying User-Agent.
-    static let userAgent = "GoVia-iOS/1.0 (+https://govia-web.vercel.app)"
+    /// Public OSM services ask for an identifying User-Agent (plain product token: nginx WAFs
+    /// on some Overpass mirrors return 406 when "+https://..." appears in User-Agent).
+    static let userAgent = "GoVia/1.1 (iOS)"
 }

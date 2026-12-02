@@ -305,10 +305,12 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         }
         watchName = name
         await connectWatchLink()
-        registerReceiverIfNeeded()
         // The first ping right after connecting often says 201 and the next says 202: keep asking
-        // for a few seconds so one tap is enough.
-        return await waitForWatchApp(name: name, seconds: 8)
+        // for a few seconds so one tap is enough. The receiver is registered after the pings, so
+        // the two never write to the watch at the same time.
+        let reachable = await waitForWatchApp(name: name, seconds: 8)
+        await ensureReceiverRegistered()
+        return reachable
     }
 
     /// Pings the watch app; with `seconds` > 0 keeps asking while it is installed but not open.
@@ -326,26 +328,25 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         }
         while code == 201 && Date() < deadline {
             statusText = L("Hãy mở GoVia trên đồng hồ (màn hình chính)...", "Open GoVia on the watch (home screen)...")
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
             code = await pingApp()
             diag("ping #\(Int(Date().timeIntervalSinceNow)) -> \(code)")
         }
         if WatchStatus.isPermissionError(code) { setAuthorized(false) }
         appReachable = code == 0 || code == 202 || code == 207
         statusText = "\(watchName ?? name): \(WatchStatus.describe(code))"
-        if appReachable { registerReceiverIfNeeded() }
         return appReachable
     }
 
-    /// Listens for ack / reroute / arrived from the watch. Never blocks sending.
-    private func registerReceiverIfNeeded() {
+    /// Listens for ack / started / reroute / arrived from the watch, sequentially after connect/ping
+    /// so BLE writes on serviceId=52 never collide.
+    private func ensureReceiverRegistered() async {
         guard !receiverRegistered, !receiverPending else { return }
         receiverPending = true
-        Task {
-            let code = await registerReceiver()
-            receiverPending = false
-            receiverRegistered = code == 0
-        }
+        let code = await registerReceiver()
+        receiverPending = false
+        receiverRegistered = code == 0 || code == 207
+        diag("receiver -> \(code)")
     }
 
     /// Sends the route first (start … end), then map detail. Each message is retried once.
@@ -365,6 +366,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         // so it can say 201 even though a send with fingerprints would arrive): try the real send and
         // let its own code decide.
         if !reachable { diag("ping not 202: sending anyway") }
+        await ensureReceiverRegistered()
 
         let coreCount = Self.routeMessageCount(messages)
         var report = WatchSendReport(sent: 0, total: messages.count, routeDelivered: false, extrasFailed: 0)
@@ -430,7 +432,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
             let code = await sendOne(message)
             if code == 0 || code == 207 {
                 receiverRegistered = false
-                registerReceiverIfNeeded()
+                await ensureReceiverRegistered()
                 return code
             }
         }
@@ -461,6 +463,8 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     }
 
     private func connectWatchLink() async {
+        // Reconnecting gWatch resets the SDK's P2P listener, so re-register afterwards.
+        receiverRegistered = false
         let r: (Int, String) = await bridgeCall(timeout: 15, fallback: (WatchStatus.timeout, "timeout")) { done in
             GoViaWearBridge.connectWatch(completion: { code, info in done((code, info)) })
         }

@@ -222,6 +222,7 @@ final class NavModel: ObservableObject {
         endWatchTrip()
         routeTask?.cancel()
         appleTask?.cancel()
+        pendingSend = false
         destination = nil
         destinationName = ""
         route = nil
@@ -251,6 +252,7 @@ final class NavModel: ObservableObject {
         routeTask?.cancel()
         appleTask?.cancel()
         isRouting = true
+        pendingSend = false
         errorText = nil
         if !isReroute { sendStatus = nil }   // keep "the watch is off route, finding a new route..."
         watchRoute = nil
@@ -291,6 +293,7 @@ final class NavModel: ObservableObject {
         guard alternatives.indices.contains(index), index != selectedRoute, !isRouting else { return }
         selectedRoute = index
         routeTask?.cancel()
+        pendingSend = false
         watchRoute = nil
         sendStatus = nil
         let result = alternatives[index]
@@ -349,8 +352,8 @@ final class NavModel: ObservableObject {
         watchRoute = pack(MapFeatures())
         let features: MapFeatures
         if isReroute {
-            // The rider is waiting off route: give Overpass a few seconds, else reuse the last map.
-            features = await featuresQuickly(along: result.coordinates, seconds: 6) ?? lastFeatures
+            // The rider is waiting off route: give map tiles a few seconds, else reuse the last map.
+            features = await featuresQuickly(along: result.coordinates, seconds: 5) ?? lastFeatures
         } else {
             do {
                 features = try await roadsService.features(along: result.coordinates)
@@ -415,8 +418,9 @@ final class NavModel: ObservableObject {
         }
         routeCounter += 1
         let routeId = routeCounter
-        // Settings go first so the watch applies the theme and zoom before drawing the route.
-        let messages = [watchSettings.message] + WatchPacker.messages(for: watchRoute, routeId: routeId)
+        // Settings go first so the watch applies the theme and zoom before drawing the route;
+        // {"t":"done"} at the very end lets the watch auto-start immediately once all map layers arrive.
+        let messages = [watchSettings.message] + WatchPacker.messages(for: watchRoute, routeId: routeId) + ["{\"t\":\"done\",\"id\":\(routeId)}"]
         let bytes = messages.reduce(0) { $0 + $1.utf8.count }
         func count(_ kind: String) -> Int { messages.filter { $0.hasPrefix("{\"t\":\"" + kind + "\"") }.count }
         watchLink.diag("packets total \(messages.count) roads \(count("roads")) water \(count("water")) names \(count("names"))")
