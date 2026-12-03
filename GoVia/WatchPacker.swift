@@ -584,24 +584,244 @@ enum WatchPacker {
         return messages(for: slim, routeId: routeId)
     }
 
-    // MARK: Live Streaming (`pos` & `vp`)
+    // MARK: Live Streaming (`pos` & `vp`) & Off-Route / Reroute Geometry
 
-    /// Single ~100-byte live GPS packet (`{"t":"pos","id":N,"ll":[lat,lon],"v":kmh,"h":deg,"a":acc}`).
-    static func positionMessage(location: CLLocation, routeId: Int) -> String {
-        let lat = String(format: "%.6f", location.coordinate.latitude)
-        let lon = String(format: "%.6f", location.coordinate.longitude)
-        let kmh = location.speed >= 0 ? Int((location.speed * 3.6).rounded()) : 0
-        let heading = location.course >= 0 && location.speed > 0.8 ? Int(location.course.rounded()) % 360 : -1
+    /// Compact <= 120-byte live GPS packet (`{"t":"pos","id":N,"seq":S,"ts":T,"ll":[lat,lon],"v":kmh,"h":deg,"a":acc,"off":0}`).
+    /// Includes 250-350 ms forward lookahead when `accuracy <= 15 m` and `speed >= 15 km/h` (~4.17 m/s),
+    /// and locks heading when `< 7 km/h` so the map never jitters at traffic lights.
+    static func positionMessage(location: CLLocation, routeId: Int, seq: Int = 1,
+                                lockedHeading: Int? = nil, off: Int = 0,
+                                anchor: (Int, Int)? = nil, tsMs: Int64? = nil,
+                                sl: Int = 0, nsl: Int = 0, mode: Int = 0) -> String {
+        let kmhRaw = location.speed >= 0 ? location.speed * 3.6 : 0
+        let kmh = Int(kmhRaw.rounded())
         let acc = max(1, Int(location.horizontalAccuracy.rounded()))
-        return "{\"t\":\"pos\",\"id\":\(routeId),\"ll\":[\(lat),\(lon)],\"v\":\(kmh),\"h\":\(heading),\"a\":\(acc)}"
+        var latVal = location.coordinate.latitude
+        var lonVal = location.coordinate.longitude
+
+        let heading: Int
+        if kmhRaw < 7.0 {
+            heading = lockedHeading ?? (location.course >= 0 ? Int(location.course.rounded()) % 360 : -1)
+        } else if location.course >= 0 {
+            heading = Int(location.course.rounded()) % 360
+        } else {
+            heading = lockedHeading ?? -1
+        }
+
+        // Lookahead ~300 ms along course at >= 15 km/h when GPS is sharp (<= 15 m).
+        if location.horizontalAccuracy > 0 && location.horizontalAccuracy <= 15 && kmhRaw >= 15.0 && heading >= 0 {
+            let aheadMeters = location.speed * 0.30
+            let rad = Double(heading) * .pi / 180
+            let dx = sin(rad) * aheadMeters
+            let dy = cos(rad) * aheadMeters
+            latVal += dy / 110_540
+            lonVal += dx / (cos(latVal * .pi / 180) * 111_320)
+        }
+
+        // 5 decimals = 1.1 m precision, keeps JSON well under 120 bytes even with anchor.
+        let lat = String(format: "%.5f", latVal)
+        let lon = String(format: "%.5f", lonVal)
+        let ts = tsMs ?? Int64((location.timestamp.timeIntervalSince1970 * 1000).rounded())
+        var msg = "{\"t\":\"pos\",\"id\":\(routeId),\"seq\":\(seq),\"ts\":\(ts),\"ll\":[\(lat),\(lon)],\"v\":\(kmh),\"h\":\(heading),\"a\":\(acc),\"off\":\(off)"
+        if let anchor {
+            msg += ",\"an\":[\(anchor.0),\(anchor.1)]"
+        }
+        if sl > 0 { msg += ",\"sl\":\(sl)" }
+        if nsl > 0 && nsl != sl { msg += ",\"nsl\":\(nsl)" }
+        if mode != 0 { msg += ",\"m\":\(mode)" }
+        msg += "}"
+        return msg
+    }
+
+    /// Returns current speed limit `sl`, upcoming `nsl` (within 150 m), and distance to change.
+    static func speedLimitInfo(at traveled: Double, speeds: [[Int]]) -> (sl: Int, nsl: Int, distToChange: Double) {
+        guard !speeds.isEmpty else { return (0, 0, .greatestFiniteMagnitude) }
+        var cur = 0
+        var next = 0
+        var dist = Double.greatestFiniteMagnitude
+        for entry in speeds where entry.count >= 2 {
+            let s = Double(entry[0])
+            if s <= traveled {
+                cur = entry[1]
+            } else {
+                next = entry[1]
+                dist = s - traveled
+                break
+            }
+        }
+        return (cur, dist <= 150 ? next : 0, dist)
+    }
+
+    /// Encodes a short polyline (`<= 35` points, relative to `origin`) as delta `z` string for `grey`.
+    static func encodeDeltaPath(_ points: [[Int]]) -> String {
+        var z = ""
+        var prev = (0, 0)
+        for p in points.prefix(35) {
+            z += encodeInt(p[0] - prev.0) + encodeInt(p[1] - prev.1)
+            prev = (p[0], p[1])
+        }
+        return z
+    }
+
+    /// Projects `(x, y)` onto `route` (`[[Int]]` in metres from `origin`), returning `(nearestX, nearestY, distance, segIndex, headingDeg)`.
+    static func snapPoint(_ p: (Double, Double), to route: [[Int]]) -> (x: Double, y: Double, dist: Double, seg: Int, headingDeg: Double)? {
+        guard route.count >= 2 else { return nil }
+        var bestDist = Double.greatestFiniteMagnitude
+        var bx = Double(route[0][0]), by = Double(route[0][1])
+        var bestSeg = 0
+        for i in 0..<(route.count - 1) {
+            let ax = Double(route[i][0]), ay = Double(route[i][1])
+            let cx = Double(route[i + 1][0]), cy = Double(route[i + 1][1])
+            let dx = cx - ax, dy = cy - ay
+            let len2 = dx * dx + dy * dy
+            let t = len2 > 0 ? max(0, min(1, ((p.0 - ax) * dx + (p.1 - ay) * dy) / len2)) : 0
+            let qx = ax + dx * t, qy = ay + dy * t
+            let d = hypot(p.0 - qx, p.1 - qy)
+            if d < bestDist {
+                bestDist = d
+                bx = qx; by = qy
+                bestSeg = i
+            }
+        }
+        let s0 = route[bestSeg], s1 = route[bestSeg + 1]
+        let hRad = atan2(Double(s1[0] - s0[0]), Double(s1[1] - s0[1]))
+        var hDeg = hRad * 180 / .pi
+        if hDeg < 0 { hDeg += 360 }
+        return (bx, by, bestDist, bestSeg, hDeg)
+    }
+
+    enum RerouteCase: Equatable {
+        /// Case A: New route intersects or rejoins old route, or loops back near deviation start.
+        case rejoinOldRoute(anchor: (Int, Int), grey: [[Int]])
+        /// Case B: New route branches cleanly away without intersecting or returning to old route.
+        case branchNewDirection(anchor: (Int, Int))
+    }
+
+    /// Classifies a newly calculated route against the previous route (`oldCoords`) and `deviationOrigin`:
+    /// - Case A: finds the earliest crossing / rejoin (< 25 m) between `newCoords` (beyond the first 35 m) and `oldCoords`,
+    ///   or if `newCoords` loops back within 45 m of `deviationOrigin`, extracts `<= 35` local old-route vertices around
+    ///   that point as `grey` (projected to `newOrigin`) and sets `anchor`.
+    /// - Case B: no crossing / loop-back -> sets `anchor` to the point on `oldCoords` nearest `deviationOrigin` (for 3.5-4 s visual cue).
+    static func classifyReroute(oldCoords: [CLLocationCoordinate2D],
+                                newCoords: [CLLocationCoordinate2D],
+                                newOrigin: CLLocationCoordinate2D,
+                                deviationOrigin: CLLocationCoordinate2D) -> RerouteCase {
+        let oldPts = oldCoords.map { project($0, origin: newOrigin) }
+        let newPts = newCoords.map { project($0, origin: newOrigin) }
+        let devPt = project(deviationOrigin, origin: newOrigin)
+
+        guard oldPts.count >= 2, newPts.count >= 2 else {
+            return .branchNewDirection(anchor: (Int(devPt.0.rounded()), Int(devPt.1.rounded())))
+        }
+
+        // Nearest point on old route to where deviation started.
+        var devOldIdx = 0
+        var devOldBest = Double.greatestFiniteMagnitude
+        var devAnchor = devPt
+        for i in 0..<(oldPts.count - 1) {
+            let ax = oldPts[i].0, ay = oldPts[i].1
+            let bx = oldPts[i + 1].0, by = oldPts[i + 1].1
+            let dx = bx - ax, dy = by - ay
+            let len2 = dx * dx + dy * dy
+            let t = len2 > 0 ? max(0, min(1, ((devPt.0 - ax) * dx + (devPt.1 - ay) * dy) / len2)) : 0
+            let qx = ax + dx * t, qy = ay + dy * t
+            let d = hypot(devPt.0 - qx, devPt.1 - qy)
+            if d < devOldBest {
+                devOldBest = d
+                devOldIdx = i
+                devAnchor = (qx, qy)
+            }
+        }
+
+        // Walk along newPts (skipping first 35 m right at rider) to find earliest intersection/rejoin with oldPts,
+        // or return near devAnchor. Make sure we don't confuse shared destination tail (> 1200 m ahead) with a local rejoin:
+        // check the first 1500 m of the new route.
+        var walked = 0.0
+        var matchOldIdx: Int?
+        var matchPoint: (Double, Double)?
+
+        for i in 1..<newPts.count {
+            let step = hypot(newPts[i].0 - newPts[i - 1].0, newPts[i].1 - newPts[i - 1].1)
+            walked += step
+            if walked < 35 { continue }
+            if walked > 1500 { break }
+            let np = newPts[i]
+
+            if hypot(np.0 - devAnchor.0, np.1 - devAnchor.1) <= 45 {
+                matchOldIdx = devOldIdx
+                matchPoint = devAnchor
+                break
+            }
+
+            // Segment intersection or close proximity (<= 22 m) to oldPts.
+            for j in 0..<(oldPts.count - 1) {
+                if let cross = segmentIntersection(newPts[i - 1], np, oldPts[j], oldPts[j + 1]) {
+                    matchOldIdx = j
+                    matchPoint = cross
+                    break
+                }
+                let d = segmentDistance(np, oldPts[j], oldPts[j + 1])
+                if d <= 22 {
+                    matchOldIdx = j
+                    matchPoint = np
+                    break
+                }
+            }
+            if matchOldIdx != nil { break }
+        }
+
+        if let centerIdx = matchOldIdx, let mp = matchPoint {
+            // Extract local old-route slice (~250 m before and after centerIdx), simplified to <= 35 vertices.
+            var lo = centerIdx
+            var backDist = 0.0
+            while lo > 0 && backDist < 260 {
+                backDist += hypot(oldPts[lo].0 - oldPts[lo - 1].0, oldPts[lo].1 - oldPts[lo - 1].1)
+                lo -= 1
+            }
+            var hi = min(oldPts.count - 1, centerIdx + 1)
+            var fwdDist = 0.0
+            while hi < oldPts.count - 1 && fwdDist < 260 {
+                fwdDist += hypot(oldPts[hi + 1].0 - oldPts[hi].0, oldPts[hi + 1].1 - oldPts[hi].1)
+                hi += 1
+            }
+            let slice = Array(oldPts[lo...hi])
+            var tol = 5.0
+            var keep = simplifyIndices(slice, tolerance: tol)
+            while keep.count > 35 && tol < 120 {
+                tol *= 1.5
+                keep = simplifyIndices(slice, tolerance: tol)
+            }
+            let greyInts = keep.prefix(35).map { [Int(slice[$0].0.rounded()), Int(slice[$0].1.rounded())] }
+            let anchorInt = (Int(mp.0.rounded()), Int(mp.1.rounded()))
+            if greyInts.count >= 2 {
+                return .rejoinOldRoute(anchor: anchorInt, grey: greyInts)
+            }
+        }
+
+        return .branchNewDirection(anchor: (Int(devAnchor.0.rounded()), Int(devAnchor.1.rounded())))
+    }
+
+    private static func segmentIntersection(_ a1: (Double, Double), _ a2: (Double, Double),
+                                            _ b1: (Double, Double), _ b2: (Double, Double)) -> (Double, Double)? {
+        let dax = a2.0 - a1.0, day = a2.1 - a1.1
+        let dbx = b2.0 - b1.0, dby = b2.1 - b1.1
+        let denom = dax * dby - day * dbx
+        guard abs(denom) > 1e-6 else { return nil }
+        let ox = b1.0 - a1.0, oy = b1.1 - a1.1
+        let t = (ox * dby - oy * dbx) / denom
+        let u = (ox * day - oy * dax) / denom
+        if t >= 0 && t <= 1 && u >= 0 && u <= 1 {
+            return (a1.0 + t * dax, a1.1 + t * day)
+        }
+        return nil
     }
 
     /// Clips `features` to a compact sliding window (~320 m radius, biased 80 m ahead along `heading`)
-    /// and packs into a single `{"t":"vp","id":N,"r":"...","w":"..."}` packet (<= 900 bytes) so the watch
-    /// replaces `nav.roads` / `nav.water` in-place without accumulating whole-trip geometry in RAM.
+    /// and packs into a single `{"t":"vp","id":N,"r":"...","w":"...","g":"..."}` packet (<= 850 bytes) so the watch
+    /// replaces `nav.roads` / `nav.water` / `nav.grey` in-place without accumulating whole-trip geometry in RAM.
     static func viewportMessage(features: MapFeatures, origin: CLLocationCoordinate2D,
                                 center: CLLocationCoordinate2D, heading: Double?, routeId: Int,
-                                radius: Double = 320) -> String? {
+                                radius: Double = 320, greyZ: String? = nil) -> String? {
         var (cx, cy) = project(center, origin: origin)
         if let heading, heading >= 0 {
             let rad = heading * .pi / 180
@@ -655,7 +875,38 @@ enum WatchPacker {
             if candidateZ.count <= 220 { waterZ = candidateZ }
         }
 
-        let roadCharBudget = maxMessageBytes - 64 - waterZ.count
+        // Extract up to 3 main street labels (longest segment in viewport, deduplicated by name, <= 14 chars).
+        var lblItems: [String] = []
+        var seenNames = Set<String>()
+        for road in features.roads.sorted(by: { $0.cls > $1.cls }) {
+            guard lblItems.count < 3, let raw = road.name, !raw.isEmpty, road.points.count >= 2 else { continue }
+            let shortName = String(raw.prefix(14))
+            guard !seenNames.contains(shortName) else { continue }
+            let pts = road.points.map { project($0, origin: origin) }
+            var bestLen = 50.0
+            var bestSeg: ((Double, Double), (Double, Double))?
+            for i in 0..<(pts.count - 1) {
+                let a = pts[i], b = pts[i + 1]
+                let inA = a.0 >= minX && a.0 <= maxX && a.1 >= minY && a.1 <= maxY
+                let inB = b.0 >= minX && b.0 <= maxX && b.1 >= minY && b.1 <= maxY
+                guard inA || inB else { continue }
+                let len = hypot(b.0 - a.0, b.1 - a.1)
+                if len > bestLen {
+                    bestLen = len
+                    bestSeg = (a, b)
+                }
+            }
+            if let seg = bestSeg {
+                seenNames.insert(shortName)
+                let x1 = Int(seg.0.0.rounded()), y1 = Int(seg.0.1.rounded())
+                let x2 = Int(seg.1.0.rounded()), y2 = Int(seg.1.1.rounded())
+                lblItems.append("[\(x1),\(y1),\(x2),\(y2),\(json(shortName))]")
+            }
+        }
+        let lblExtra = lblItems.isEmpty ? "" : ",\"lbl\":[\(lblItems.joined(separator: ","))]"
+
+        let greyExtra = greyZ.map { ",\"g\":\"\($0)\"" } ?? ""
+        let roadCharBudget = max(0, 920 - 64 - waterZ.count - greyExtra.count - lblExtra.count)
         var roadZ = ""
         var prev = (0, 0)
         var usedPoints = 0
@@ -671,11 +922,19 @@ enum WatchPacker {
             prev = p
             usedPoints += item.pts.count
         }
-        guard !roadZ.isEmpty || !waterZ.isEmpty else { return nil }
-        if waterZ.isEmpty {
-            return "{\"t\":\"vp\",\"id\":\(routeId),\"r\":\"\(roadZ)\"}"
-        }
-        return "{\"t\":\"vp\",\"id\":\(routeId),\"r\":\"\(roadZ)\",\"w\":\"\(waterZ)\"}"
+        guard !roadZ.isEmpty || !waterZ.isEmpty || greyZ != nil || !lblExtra.isEmpty else { return nil }
+        var out = "{\"t\":\"vp\",\"id\":\(routeId)"
+        if !roadZ.isEmpty { out += ",\"r\":\"\(roadZ)\"" }
+        if !waterZ.isEmpty { out += ",\"w\":\"\(waterZ)\"" }
+        if let greyZ { out += ",\"g\":\"\(greyZ)\"" }
+        if !lblExtra.isEmpty { out += lblExtra }
+        out += "}"
+        return out
+    }
+
+    /// Lightweight `vp` update that only sets or clears the Case A old-route grey overlay.
+    static func greyOverlayMessage(greyZ: String, routeId: Int) -> String {
+        "{\"t\":\"vp\",\"id\":\(routeId),\"g\":\"\(greyZ)\"}"
     }
 
     // MARK: Compact integers (zigzag + 5-bit varint, 64-char alphabet)

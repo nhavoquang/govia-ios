@@ -35,6 +35,8 @@ final class NavModel: ObservableObject {
     let recents = RecentPlaces()
     /// Watch app settings, edited on the phone and sent with every route.
     let watchSettings = WatchSettings()
+    /// In-place route simulator for desk testing.
+    let simulator = RouteSimulator()
     /// Turn-by-turn as iPhone notifications (mirrored to any Huawei watch by Huawei Health).
     let guidance = PhoneGuidance()
     private let preview = PreviewWatchLink()
@@ -65,13 +67,32 @@ final class NavModel: ObservableObject {
     private var lastViewportCenter: CLLocation?
     private var lastLiveLocation: CLLocation?
     private var liveBeaconTask: Task<Void, Never>?
+    private var posSeq: Int = 0
+    private var lockedHeading: Int?
+    private var offConsecutive: Int = 0
+    private var offState: Int = 0
+    private var offSince: Date?
+    private var deviationOrigin: CLLocationCoordinate2D?
+    private var currentAnchor: (Int, Int)?
+    private var currentGreyZ: String?
+    private var sentGreyZ: String?
+    private var rerouteCase: WatchPacker.RerouteCase?
+    private var caseBStartedAt: Date?
+    private var onNewRouteConsecutive: Int = 0
+    private var lastAutoRerouteAt: Date = .distantPast
+    private var previousRouteCoords: [CLLocationCoordinate2D] = []
+    private var pendingRerouteClassification = false
 
     init() {
         watchLink.onMessage = { [weak self] text in
             self?.handleWatchMessage(text)
         }
         keepAlive.onLocation = { [weak self] location in
-            self?.streamWatchLocation(location)
+            guard let self, !self.simulator.isActive else { return }
+            self.streamWatchLocation(location)
+        }
+        simulator.onLocation = { [weak self] location in
+            self?.streamWatchLocation(location, force: true)
         }
         guidance.onReroute = { [weak self] location in
             guard let self else { return }
@@ -139,6 +160,9 @@ final class NavModel: ObservableObject {
             }
             let heading = (object["h"] as? Double).flatMap { $0.isFinite ? $0 : nil }
             let here = CLLocation(latitude: at[0], longitude: at[1])
+            previousRouteCoords = route?.coordinates ?? []
+            deviationOrigin = here.coordinate
+            pendingRerouteClassification = true
             sendStatus = L("Đồng hồ báo lệch đường, đang tìm đường mới...", "The watch is off route, finding a new route...")
             recalculate(from: here, thenSend: true, heading: heading, isReroute: true)
         default:
@@ -233,22 +257,38 @@ final class NavModel: ObservableObject {
     }
 
     private func endWatchTrip() {
+        simulator.stop()
         watchNavigating = false
         activeWatchRouteId = nil
         lastViewportCenter = nil
         liveBeaconTask?.cancel()
         liveBeaconTask = nil
+        resetOffRouteState()
         keepAlive.stop()
         ActiveTrip.clear()
     }
 
-    /// Periodic 1.2 s heartbeat so even when standing still indoors (`distanceFilter` quiet),
-    /// the watch immediately receives the phone's position and clears "Searching for GPS...".
+    private func resetOffRouteState() {
+        offConsecutive = 0
+        offState = 0
+        offSince = nil
+        deviationOrigin = nil
+        currentAnchor = nil
+        currentGreyZ = nil
+        sentGreyZ = nil
+        rerouteCase = nil
+        caseBStartedAt = nil
+        onNewRouteConsecutive = 0
+        pendingRerouteClassification = false
+    }
+
+    /// Periodic 0.55 s heartbeat: riding (`v >= 10 km/h`) streams `pos` every ~0.6 s;
+    /// slow/stopped (`v < 10 km/h`) relaxes to ~1.15 s while keeping the watch GPS badge clear.
     private func startLiveBeacon() {
         liveBeaconTask?.cancel()
         liveBeaconTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                try? await Task.sleep(nanoseconds: 550_000_000)
                 guard let self, self.activeWatchRouteId != nil else { return }
                 if let loc = self.lastLiveLocation ?? self.keepAlive.lastLocation {
                     self.streamWatchLocation(loc)
@@ -257,31 +297,182 @@ final class NavModel: ObservableObject {
         }
     }
 
-    /// Feeds live iPhone GPS fixes (from `LocationManager` in foreground or `WatchKeepAlive` in background)
-    /// to the watch every ~0.8 s (`pos`) plus a compact local map window (`vp`) every ~120 m moved.
+    /// Feeds live iPhone GPS fixes to the watch:
+    /// - `pos` (<= 120 B): 0.60 s when riding (>= 10 km/h), 1.15 s when slow/stopped; heading locked < 7 km/h.
+    /// - Fast off-route (1-2 s), auto-reroute (>= 4 s or > 55 m, 8 s cooldown), and Case A / Case B recovery.
+    /// - `vp` (<= 850 B): sent independently every ~160 m moved, queued behind `pos` in `HuaweiWatchLink`.
     func streamWatchLocation(_ location: CLLocation, force: Bool = false) {
         guard location.horizontalAccuracy >= 0, location.horizontalAccuracy <= 100 else { return }
         lastLiveLocation = location
         guard let routeId = activeWatchRouteId, watchLink.canUse, !isSending else { return }
-        let now = Date()
-        guard force || now.timeIntervalSince(lastLivePosSentAt) >= 0.75 else { return }
-        lastLivePosSentAt = now
 
-        var packets: [String] = [WatchPacker.positionMessage(location: location, routeId: routeId)]
-        if let origin = watchRoute?.origin,
-           !lastFeatures.roads.isEmpty,
-           (force || lastViewportCenter == nil || location.distance(from: lastViewportCenter!) >= 120) {
-            let heading = location.course >= 0 && location.speed > 0.8 ? location.course : nil
-            if let vp = WatchPacker.viewportMessage(features: lastFeatures, origin: origin,
-                                                    center: location.coordinate, heading: heading,
-                                                    routeId: routeId) {
-                packets.append(vp)
-                lastViewportCenter = location
+        let now = Date()
+        let speedKmh = location.speed > 0 ? location.speed * 3.6 : 0
+        let minInterval: TimeInterval = speedKmh >= 10 ? 0.58 : 1.12
+        guard force || now.timeIntervalSince(lastLivePosSentAt) >= minInterval else { return }
+
+        // Lock heading below 7 km/h so the watch map does not spin at traffic lights.
+        if speedKmh >= 7 && location.course >= 0 {
+            lockedHeading = Int(location.course.rounded()) % 360
+        }
+
+        // Evaluate off-route / reroute / Case A / Case B on iPhone so the watch stays ultra-light.
+        var triggerRerouteNow = false
+        if let wRoute = watchRoute, wRoute.route.count >= 2 {
+            let projected = WatchPacker.project(location.coordinate, origin: wRoute.origin)
+            let snap = WatchPacker.snapPoint(projected, to: wRoute.route)
+            let acc = location.horizontalAccuracy
+
+            if let rCase = rerouteCase {
+                switch rCase {
+                case .rejoinOldRoute:
+                    if acc <= 30 && snap.dist <= 15 {
+                        let aligned: Bool
+                        if speedKmh >= 7, location.course >= 0 {
+                            aligned = Self.angleDiffDeg(location.course, snap.headingDeg) <= 35
+                        } else {
+                            aligned = true
+                        }
+                        if aligned {
+                            onNewRouteConsecutive += 1
+                            if onNewRouteConsecutive >= 2 {
+                                offState = 0
+                                currentAnchor = nil
+                                currentGreyZ = ""
+                                rerouteCase = nil
+                                onNewRouteConsecutive = 0
+                            }
+                        } else {
+                            onNewRouteConsecutive = 0
+                        }
+                    } else {
+                        onNewRouteConsecutive = 0
+                    }
+                case .branchNewDirection:
+                    let elapsed = caseBStartedAt.map { now.timeIntervalSince($0) } ?? 99
+                    let movedFromDev: Double
+                    if let dev = deviationOrigin {
+                        movedFromDev = location.distance(from: CLLocation(latitude: dev.latitude, longitude: dev.longitude))
+                    } else {
+                        movedFromDev = 999
+                    }
+                    if elapsed >= 3.8 || movedFromDev >= 120 {
+                        offState = 0
+                        currentAnchor = nil
+                        currentGreyZ = nil
+                        rerouteCase = nil
+                        caseBStartedAt = nil
+                    }
+                }
+            } else if acc <= 35 {
+                if acc <= 25 && snap.dist > 22 {
+                    offConsecutive += 1
+                    if offConsecutive >= 2 {
+                        if offState == 0 {
+                            offState = 1
+                            offSince = now
+                            deviationOrigin = location.coordinate
+                        }
+                        currentAnchor = (Int(snap.x.rounded()), Int(snap.y.rounded()))
+                    }
+                    let offElapsed = offSince.map { now.timeIntervalSince($0) } ?? 0
+                    if (snap.dist > 55 || offElapsed >= 4.0),
+                       offState != 2,
+                       !isRouting,
+                       now.timeIntervalSince(lastAutoRerouteAt) >= 8.0,
+                       destination != nil {
+                        offState = 2
+                        lastAutoRerouteAt = now
+                        triggerRerouteNow = true
+                    }
+                } else if snap.dist <= 15 {
+                    offConsecutive = 0
+                    if offState == 1 {
+                        let aligned = speedKmh < 7 || location.course < 0 || Self.angleDiffDeg(location.course, snap.headingDeg) <= 40
+                        if aligned {
+                            onNewRouteConsecutive += 1
+                            if onNewRouteConsecutive >= 2 {
+                                offState = 0
+                                offSince = nil
+                                currentAnchor = nil
+                                onNewRouteConsecutive = 0
+                            }
+                        }
+                    }
+                } else {
+                    offConsecutive = 0
+                }
             }
         }
+
+        lastLivePosSentAt = now
+        posSeq += 1
+        var sl = 0, nsl = 0
+        if let wRoute = watchRoute, !wRoute.speeds.isEmpty {
+            let projected = WatchPacker.project(location.coordinate, origin: wRoute.origin)
+            if let snap = WatchPacker.snapPoint(projected, to: wRoute.route) {
+                var traveledM = 0.0
+                for i in 0..<snap.seg where i + 1 < wRoute.route.count {
+                    traveledM += hypot(Double(wRoute.route[i + 1][0] - wRoute.route[i][0]),
+                                       Double(wRoute.route[i + 1][1] - wRoute.route[i][1]))
+                }
+                let info = WatchPacker.speedLimitInfo(at: traveledM, speeds: wRoute.speeds)
+                sl = info.sl
+                nsl = info.nsl
+            }
+        }
+        let posPacket = WatchPacker.positionMessage(
+            location: location,
+            routeId: routeId,
+            seq: posSeq,
+            lockedHeading: lockedHeading,
+            off: offState,
+            anchor: offState == 1 ? currentAnchor : nil,
+            sl: sl,
+            nsl: nsl,
+            mode: watchSettings.mapMode
+        )
+
+        var packets: [String] = [posPacket]
+
+        // Send `vp` independently (~160 m moved) or when `grey` overlay changes.
+        let greyChanged = currentGreyZ != sentGreyZ
+        if let origin = watchRoute?.origin {
+            let needVp = !lastFeatures.roads.isEmpty &&
+                (force || lastViewportCenter == nil || location.distance(from: lastViewportCenter!) >= 160)
+            if needVp {
+                let heading = location.course >= 0 && location.speed > 0.8 ? location.course : nil
+                if let vp = WatchPacker.viewportMessage(features: lastFeatures, origin: origin,
+                                                        center: location.coordinate, heading: heading,
+                                                        routeId: routeId, radius: 320,
+                                                        greyZ: greyChanged ? currentGreyZ : nil) {
+                    packets.append(vp)
+                    lastViewportCenter = location
+                    if greyChanged { sentGreyZ = currentGreyZ }
+                }
+            } else if greyChanged, let gz = currentGreyZ {
+                packets.append(WatchPacker.greyOverlayMessage(greyZ: gz, routeId: routeId))
+                sentGreyZ = gz
+            }
+        }
+
         Task {
             _ = await watchLink.sendLive(packets)
         }
+
+        if triggerRerouteNow {
+            previousRouteCoords = route?.coordinates ?? []
+            pendingRerouteClassification = true
+            let heading = (speedKmh >= 10 && location.course >= 0) ? location.course : nil
+            sendStatus = L("Đang tìm đường mới...", "Finding a new route...")
+            recalculate(from: location, thenSend: true, heading: heading, isReroute: true)
+        }
+    }
+
+    private static func angleDiffDeg(_ a: Double, _ b: Double) -> Double {
+        var d = abs(a - b).truncatingRemainder(dividingBy: 360)
+        if d > 180 { d = 360 - d }
+        return d
     }
 
     func clear() {
@@ -405,6 +596,7 @@ final class NavModel: ObservableObject {
         route = result
         routeVersion += 1
         guidance.replace(route: result)
+        simulator.configure(route: result)
 
         // The route alone is enough to navigate: allow sending right away,
         // then add the surrounding roads for the watch map when Overpass answers.
@@ -435,6 +627,35 @@ final class NavModel: ObservableObject {
         if !features.roads.isEmpty { lastFeatures = features }
         if !features.roads.isEmpty || !features.water.isEmpty, let full = pack(features) {
             watchRoute = full
+        }
+        if isReroute, pendingRerouteClassification, let newRoute = watchRoute {
+            pendingRerouteClassification = false
+            let dev = deviationOrigin ?? result.coordinates.first ?? newRoute.origin
+            let classified = WatchPacker.classifyReroute(
+                oldCoords: previousRouteCoords,
+                newCoords: result.coordinates,
+                newOrigin: newRoute.origin,
+                deviationOrigin: dev
+            )
+            rerouteCase = classified
+            offConsecutive = 0
+            offSince = nil
+            onNewRouteConsecutive = 0
+            sentGreyZ = nil
+            switch classified {
+            case .rejoinOldRoute(let anchor, let grey):
+                offState = 1
+                currentAnchor = anchor
+                currentGreyZ = WatchPacker.encodeDeltaPath(grey)
+                caseBStartedAt = nil
+            case .branchNewDirection(let anchor):
+                offState = 1
+                currentAnchor = anchor
+                currentGreyZ = nil
+                caseBStartedAt = Date()
+            }
+        } else if !isReroute {
+            resetOffRouteState()
         }
         if (thenSend || sendWhenMapReady) && watchRoute != nil {
             sendWhenMapReady = false

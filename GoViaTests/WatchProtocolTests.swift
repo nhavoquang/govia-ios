@@ -334,4 +334,47 @@ final class WatchProtocolTests: XCTestCase {
         let slim = WatchPacker.slimMessages(for: builtLong, routeId: 15)
         XCTAssertLessThanOrEqual(slim.count, 8)
     }
+
+    func testAdaptivePosAndRerouteClassification() throws {
+        // Riding with off=1 and anchor stays <= 120 bytes and includes seq, ts, off, an.
+        let fastLoc = CLLocation(coordinate: coord(120, 80), altitude: 5, horizontalAccuracy: 8,
+                                 verticalAccuracy: 10, course: 90, speed: 12.0, timestamp: Date())
+        let pos = WatchPacker.positionMessage(location: fastLoc, routeId: 7, seq: 42, off: 1,
+                                              anchor: (140, 60), lockedHeading: 88)
+        XCTAssertLessThanOrEqual(pos.utf8.count, 120)
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(pos.utf8)) as? [String: Any])
+        XCTAssertEqual(obj["seq"] as? Int, 42)
+        XCTAssertEqual(obj["off"] as? Int, 1)
+        XCTAssertEqual(obj["an"] as? [Int], [140, 60])
+
+        // Slow/stopped (< 7 km/h) locks heading to prevent map spinning.
+        let slowLoc = CLLocation(coordinate: coord(120, 80), altitude: 5, horizontalAccuracy: 8,
+                                 verticalAccuracy: 10, course: 270, speed: 0.8, timestamp: Date())
+        let slowPos = WatchPacker.positionMessage(location: slowLoc, routeId: 7, seq: 43, off: 0,
+                                                  anchor: nil, lockedHeading: 182)
+        let slowObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(slowPos.utf8)) as? [String: Any])
+        XCTAssertEqual(slowObj["h"] as? Int, 182)
+
+        // Case A: new route rejoins old route -> .rejoinOldRoute with <= 35 grey vertices.
+        let oldCoords = (0...20).map { coord(Double($0) * 40, 0) }
+        let newCoordsA = [coord(120, 60), coord(220, 45), coord(320, 0), coord(440, 0), coord(600, 0)]
+        let caseA = WatchPacker.classifyReroute(oldCoords: oldCoords, newCoords: newCoordsA,
+                                                newOrigin: newCoordsA[0], deviationOrigin: coord(120, 60))
+        if case .rejoinOldRoute(_, let grey) = caseA {
+            XCTAssertGreaterThanOrEqual(grey.count, 2)
+            XCTAssertLessThanOrEqual(grey.count, 35)
+        } else {
+            XCTFail("Expected Case A rejoinOldRoute")
+        }
+
+        // Case B: new route branches away cleanly -> .branchNewDirection.
+        let newCoordsB = (0...10).map { coord(120, 60 + Double($0) * 50) }
+        let caseB = WatchPacker.classifyReroute(oldCoords: oldCoords, newCoords: newCoordsB,
+                                                newOrigin: newCoordsB[0], deviationOrigin: coord(120, 60))
+        if case .branchNewDirection = caseB {
+            // ok
+        } else {
+            XCTFail("Expected Case B branchNewDirection")
+        }
+    }
 }

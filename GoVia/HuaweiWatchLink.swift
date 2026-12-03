@@ -186,6 +186,8 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     private var receiverRegistered = false
     private var receiverPending = false
     private var liveBusy = false
+    private var queuedPos: String?
+    private var queuedVp: String?
     private static let authKey = "wearEngine.authorized.v1"
     private static let fingerprintKey = "wearEngine.fingerprintVariant.v1"
     private static let authVariantKey = "wearEngine.authVariant.v3"
@@ -400,20 +402,34 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     }
 
     /// Sends lightweight live navigation packets (`pos`, `vp`) without pinging or blocking route transfers.
-    /// Returns true if all packets were delivered; drops cleanly if the BLE channel is already busy.
+    /// `pos` always has priority over `vp` so a larger viewport packet never stalls ~0.6 s position updates.
     @discardableResult
     func sendLive(_ messages: [String]) async -> Bool {
-        guard canUse, isAuthorized, watchName != nil, !isBusy, !liveBusy, !messages.isEmpty else { return false }
-        liveBusy = true
-        defer { liveBusy = false }
-        for message in messages {
-            if isBusy { return false }
-            let code = await sendOne(message)
-            if code != 0 && code != 207 {
-                return false
+        for msg in messages {
+            if msg.hasPrefix("{\"t\":\"vp\"") {
+                queuedVp = msg
+            } else {
+                queuedPos = msg
             }
         }
-        return true
+        guard canUse, isAuthorized, watchName != nil, !isBusy, !liveBusy else { return false }
+        liveBusy = true
+        defer { liveBusy = false }
+        var ok = true
+        while !isBusy {
+            if let pos = queuedPos {
+                queuedPos = nil
+                let code = await sendOne(pos)
+                if code != 0 && code != 207 { ok = false; break }
+            } else if let vp = queuedVp {
+                queuedVp = nil
+                let code = await sendOne(vp)
+                if code != 0 && code != 207 { ok = false; break }
+            } else {
+                break
+            }
+        }
+        return ok
     }
 
     static var openHint: String { L(". Giữ GoVia mở ở màn hình chính trên đồng hồ rồi gửi lại.", ". Keep GoVia open on its home screen on the watch and send again.") }

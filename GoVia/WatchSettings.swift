@@ -41,6 +41,16 @@ final class WatchSettings: ObservableObject {
     @Published var keepScreenOn: Bool { didSet { save() } }
     @Published var zoom: Zoom { didSet { save() } }
     @Published var theme: MapTheme { didSet { save() } }
+    /// Dual-Mode: 0 = Live Stream `vp` (default), 1 = Offline City Tiles + Auto-Fallback.
+    @Published var mapMode: Int { didSet { save() } }
+    /// Wrist Angle Offset in degrees [-60, +60] for comfortable riding angle.
+    @Published var wristOffsetDeg: Int {
+        didSet {
+            let clamped = max(-60, min(60, wristOffsetDeg))
+            if wristOffsetDeg != clamped { wristOffsetDeg = clamped; return }
+            save()
+        }
+    }
     /// Set when a value changed since it was last sent to the watch.
     @Published private(set) var needsSync = false
 
@@ -57,6 +67,8 @@ final class WatchSettings: ObservableObject {
         keepScreenOn = defaults.object(forKey: "watch.keepScreenOn") as? Bool ?? true
         zoom = Zoom(rawValue: defaults.integer(forKey: "watch.zoom")) ?? .near
         theme = MapTheme(rawValue: defaults.string(forKey: "watch.theme") ?? "") ?? .dark
+        mapMode = defaults.integer(forKey: "watch.mapMode")
+        wristOffsetDeg = max(-60, min(60, defaults.integer(forKey: "watch.wo")))
         needsSync = defaults.bool(forKey: "watch.needsSync")
     }
 
@@ -69,6 +81,8 @@ final class WatchSettings: ObservableObject {
         defaults.set(keepScreenOn, forKey: "watch.keepScreenOn")
         defaults.set(zoom.rawValue, forKey: "watch.zoom")
         defaults.set(theme.rawValue, forKey: "watch.theme")
+        defaults.set(mapMode, forKey: "watch.mapMode")
+        defaults.set(wristOffsetDeg, forKey: "watch.wo")
         needsSync = true
         defaults.set(true, forKey: "watch.needsSync")
     }
@@ -88,7 +102,7 @@ final class WatchSettings: ObservableObject {
     /// see docs/watch-protocol.md. `cr` / `cc`: clock centre on rectangular / round faces, in ‰ of width and height.
     var message: String {
         func permille(_ p: CGPoint) -> String { "[\(Int((p.x * 1000).rounded())),\(Int((p.y * 1000).rounded()))]" }
-        return "{\"t\":\"cfg\",\"as\":\(autoStart ? 1 : 0),\"vb\":\(vibrate ? 1 : 0),\"ks\":\(keepScreenOn ? 1 : 0),\"zm\":\(zoom.rawValue),\"th\":\"\(theme.rawValue)\",\"lg\":\"\(L10n.code)\",\"ck\":\(showClock ? 1 : 0),\"cr\":\(permille(clockRect)),\"cc\":\(permille(clockRound))}"
+        return "{\"t\":\"cfg\",\"as\":\(autoStart ? 1 : 0),\"vb\":\(vibrate ? 1 : 0),\"ks\":\(keepScreenOn ? 1 : 0),\"zm\":\(zoom.rawValue),\"th\":\"\(theme.rawValue)\",\"lg\":\"\(L10n.code)\",\"ck\":\(showClock ? 1 : 0),\"cr\":\(permille(clockRect)),\"cc\":\(permille(clockRound)),\"wo\":\(wristOffsetDeg),\"m\":\(mapMode)}"
     }
 
     private static func point(_ array: [Any]?) -> CGPoint? {
