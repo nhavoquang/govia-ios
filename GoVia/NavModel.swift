@@ -622,6 +622,9 @@ final class NavModel: ObservableObject {
             packed?.destinationName = name
             packed?.mode = mode.rawValue
             packed?.wristOffsetDeg = watchSettings.wristOffsetDeg
+            if let p = packed, p.speeds.isEmpty, !features.roads.isEmpty {
+                packed?.speeds = WatchPacker.inferredSpeedLimits(along: p.route, roads: features.roads, origin: p.origin)
+            }
             return packed
         }
         mapPending = true

@@ -666,6 +666,19 @@ enum WatchPacker {
         return (cur, dist <= 150 ? next : 0, dist)
     }
 
+    /// Fallback speed-limit profile along `route` inferred from road class when OSM/MVT has no `maxspeed` tag:
+    /// primary/trunk (cls 3) -> 60 km/h, secondary/tertiary (cls 2) -> 50 km/h, residential (cls 1) -> 40 km/h.
+    static func inferredSpeedLimits(along route: [[Int]], roads: [RoadLine], origin: CLLocationCoordinate2D) -> [[Int]] {
+        guard route.count >= 2, !roads.isEmpty else { return [] }
+        let fallbackRoads = roads.compactMap { r -> RoadLine? in
+            guard r.points.count >= 2, r.cls >= 1 else { return nil }
+            let lim = r.maxspeed ?? (r.cls >= 3 ? 60 : (r.cls == 2 ? 50 : 40))
+            return RoadLine(cls: r.cls, name: r.name, points: r.points, maxspeed: lim)
+        }
+        let pts = route.map { (Double($0[0]), Double($0[1])) }
+        return speedLimits(along: pts, roads: fallbackRoads, origin: origin)
+    }
+
     /// Encodes a short polyline (`<= 35` points, relative to `origin`) as delta `z` string for `grey`.
     static func encodeDeltaPath(_ points: [[Int]]) -> String {
         var z = ""
