@@ -19,8 +19,8 @@ final class WearEngineConfigTests: XCTestCase {
         XCTAssertEqual(config(fp: "SOMETHING_ELSE").fingerprintVariants, ["SOMETHING_ELSE"])
     }
 
-    func testSchemeIsTriedBareThenFull() {
-        XCTAssertEqual(config(fp: "x").schemeVariants, ["govia-wearengine", "govia-wearengine://callback"])
+    func testSchemeIsTriedFullThenBare() {
+        XCTAssertEqual(config(fp: "x").schemeVariants, ["govia-wearengine://callback", "govia-wearengine"])
         XCTAssertEqual(config(fp: "x", scheme: "govia-wearengine://callback").schemeVariants, ["govia-wearengine://callback"])
     }
 }
