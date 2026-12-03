@@ -592,7 +592,8 @@ enum WatchPacker {
     static func positionMessage(location: CLLocation, routeId: Int, seq: Int = 1,
                                 lockedHeading: Int? = nil, off: Int = 0,
                                 anchor: (Int, Int)? = nil, tsMs: Int64? = nil,
-                                sl: Int = 0, nsl: Int = 0, mode: Int = 0) -> String {
+                                sl: Int = 0, nsl: Int = 0, mode: Int = 0,
+                                traveledM: Int? = nil) -> String {
         let kmhRaw = location.speed >= 0 ? location.speed * 3.6 : 0
         let kmh = Int(kmhRaw.rounded())
         let acc = max(1, Int(location.horizontalAccuracy.rounded()))
@@ -621,8 +622,9 @@ enum WatchPacker {
         // 5 decimals = 1.1 m precision, keeps JSON well under 120 bytes even with anchor.
         let lat = String(format: "%.5f", latVal)
         let lon = String(format: "%.5f", lonVal)
-        let ts = tsMs ?? Int64((location.timestamp.timeIntervalSince1970 * 1000).rounded())
+        let ts = tsMs ?? Int64(location.timestamp.timeIntervalSince1970.rounded())
         var msg = "{\"t\":\"pos\",\"id\":\(routeId),\"seq\":\(seq),\"ts\":\(ts),\"ll\":[\(lat),\(lon)],\"v\":\(kmh),\"h\":\(heading),\"a\":\(acc),\"off\":\(off)"
+        if let traveledM, off == 0 { msg += ",\"s\":\(traveledM)" }
         if let anchor {
             msg += ",\"an\":[\(anchor.0),\(anchor.1)]"
         }

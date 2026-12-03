@@ -316,17 +316,23 @@ final class NavModel: ObservableObject {
             lockedHeading = Int(location.course.rounded()) % 360
         }
 
-        // Evaluate off-route / reroute / Case A / Case B + speed limits in a single snapPoint pass.
+        // Evaluate off-route / reroute / Case A / Case B + speed limits + traveledM in a single snapPoint pass.
         var triggerRerouteNow = false
         var sl = 0, nsl = 0
+        var snappedTraveledM: Int?
         if let wRoute = watchRoute, wRoute.route.count >= 2,
            let snap = WatchPacker.snapPoint(WatchPacker.project(location.coordinate, origin: wRoute.origin), to: wRoute.route) {
+            var traveledM = 0.0
+            for i in 0..<snap.seg where i + 1 < wRoute.route.count {
+                traveledM += hypot(Double(wRoute.route[i + 1][0] - wRoute.route[i][0]),
+                                   Double(wRoute.route[i + 1][1] - wRoute.route[i][1]))
+            }
+            if snap.seg < wRoute.route.count {
+                traveledM += hypot(snap.x - Double(wRoute.route[snap.seg][0]),
+                                   snap.y - Double(wRoute.route[snap.seg][1]))
+            }
+            snappedTraveledM = Int(traveledM.rounded())
             if !wRoute.speeds.isEmpty {
-                var traveledM = 0.0
-                for i in 0..<snap.seg where i + 1 < wRoute.route.count {
-                    traveledM += hypot(Double(wRoute.route[i + 1][0] - wRoute.route[i][0]),
-                                       Double(wRoute.route[i + 1][1] - wRoute.route[i][1]))
-                }
                 let info = WatchPacker.speedLimitInfo(at: traveledM, speeds: wRoute.speeds)
                 sl = info.sl
                 nsl = info.nsl
@@ -426,7 +432,8 @@ final class NavModel: ObservableObject {
             anchor: offState == 1 ? currentAnchor : nil,
             sl: sl,
             nsl: nsl,
-            mode: watchSettings.mapMode
+            mode: watchSettings.mapMode,
+            traveledM: offState == 0 ? snappedTraveledM : nil
         )
 
         var packets: [String] = [posPacket]
