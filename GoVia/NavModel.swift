@@ -316,10 +316,21 @@ final class NavModel: ObservableObject {
             lockedHeading = Int(location.course.rounded()) % 360
         }
 
-        // Evaluate off-route / reroute / Case A / Case B on iPhone so the watch stays ultra-light.
+        // Evaluate off-route / reroute / Case A / Case B + speed limits in a single snapPoint pass.
         var triggerRerouteNow = false
+        var sl = 0, nsl = 0
         if let wRoute = watchRoute, wRoute.route.count >= 2,
            let snap = WatchPacker.snapPoint(WatchPacker.project(location.coordinate, origin: wRoute.origin), to: wRoute.route) {
+            if !wRoute.speeds.isEmpty {
+                var traveledM = 0.0
+                for i in 0..<snap.seg where i + 1 < wRoute.route.count {
+                    traveledM += hypot(Double(wRoute.route[i + 1][0] - wRoute.route[i][0]),
+                                       Double(wRoute.route[i + 1][1] - wRoute.route[i][1]))
+                }
+                let info = WatchPacker.speedLimitInfo(at: traveledM, speeds: wRoute.speeds)
+                sl = info.sl
+                nsl = info.nsl
+            }
             let acc = location.horizontalAccuracy
 
             if let rCase = rerouteCase {
@@ -406,20 +417,6 @@ final class NavModel: ObservableObject {
 
         lastLivePosSentAt = now
         posSeq += 1
-        var sl = 0, nsl = 0
-        if let wRoute = watchRoute, !wRoute.speeds.isEmpty {
-            let projected = WatchPacker.project(location.coordinate, origin: wRoute.origin)
-            if let snap = WatchPacker.snapPoint(projected, to: wRoute.route) {
-                var traveledM = 0.0
-                for i in 0..<snap.seg where i + 1 < wRoute.route.count {
-                    traveledM += hypot(Double(wRoute.route[i + 1][0] - wRoute.route[i][0]),
-                                       Double(wRoute.route[i + 1][1] - wRoute.route[i][1]))
-                }
-                let info = WatchPacker.speedLimitInfo(at: traveledM, speeds: wRoute.speeds)
-                sl = info.sl
-                nsl = info.nsl
-            }
-        }
         let posPacket = WatchPacker.positionMessage(
             location: location,
             routeId: routeId,

@@ -831,10 +831,42 @@ enum WatchPacker {
         let minX = cx - radius, maxX = cx + radius
         let minY = cy - radius, maxY = cy + radius
 
-        // Clip each road polyline to the local box and sort major roads + closest to center first.
+        // Fast lat/lon bounding-box pre-filter before projecting roads (avoids projecting far-away roads on long trips).
+        let latMargin = (radius + 140) / 110_540
+        let lonMargin = (radius + 140) / max(10_000, cos(center.latitude * .pi / 180) * 111_320)
+        let minLat = center.latitude - latMargin, maxLat = center.latitude + latMargin
+        let minLon = center.longitude - lonMargin, maxLon = center.longitude + lonMargin
+
+        // Single pass: clip nearby roads to the local box AND collect label candidates.
         var candidates: [(cls: Int, dist: Double, pts: [[Int]])] = []
+        var lblCandidates: [(cls: Int, len: Double, name: String, a: (Double, Double), b: (Double, Double))] = []
         for road in features.roads where road.points.count >= 2 {
+            var rMinLat = Double.greatestFiniteMagnitude, rMaxLat = -Double.greatestFiniteMagnitude
+            var rMinLon = Double.greatestFiniteMagnitude, rMaxLon = -Double.greatestFiniteMagnitude
+            for pt in road.points {
+                if pt.latitude < rMinLat { rMinLat = pt.latitude }
+                if pt.latitude > rMaxLat { rMaxLat = pt.latitude }
+                if pt.longitude < rMinLon { rMinLon = pt.longitude }
+                if pt.longitude > rMaxLon { rMaxLon = pt.longitude }
+            }
+            guard rMaxLat >= minLat && rMinLat <= maxLat && rMaxLon >= minLon && rMinLon <= maxLon else { continue }
+
             let projected = road.points.map { project($0, origin: origin) }
+            if let raw = road.name, !raw.isEmpty {
+                var bestLen = 50.0
+                var bestSeg: ((Double, Double), (Double, Double))?
+                for i in 0..<(projected.count - 1) {
+                    let a = projected[i], b = projected[i + 1]
+                    let inA = a.0 >= minX && a.0 <= maxX && a.1 >= minY && a.1 <= maxY
+                    let inB = b.0 >= minX && b.0 <= maxX && b.1 >= minY && b.1 <= maxY
+                    guard inA || inB else { continue }
+                    let len = hypot(b.0 - a.0, b.1 - a.1)
+                    if len > bestLen { bestLen = len; bestSeg = (a, b) }
+                }
+                if let seg = bestSeg {
+                    lblCandidates.append((road.cls, bestLen, String(raw.prefix(14)), seg.0, seg.1))
+                }
+            }
             var current: [(Double, Double)] = []
             func flush() {
                 guard current.count >= 2 else { current.removeAll(keepingCapacity: true); return }
@@ -875,33 +907,15 @@ enum WatchPacker {
             if candidateZ.count <= 220 { waterZ = candidateZ }
         }
 
-        // Extract up to 3 main street labels (longest segment in viewport, deduplicated by name, <= 14 chars).
+        // Select up to 3 deduplicated main street labels from the single-pass candidates.
         var lblItems: [String] = []
         var seenNames = Set<String>()
-        for road in features.roads.sorted(by: { $0.cls > $1.cls }) {
-            guard lblItems.count < 3, let raw = road.name, !raw.isEmpty, road.points.count >= 2 else { continue }
-            let shortName = String(raw.prefix(14))
-            guard !seenNames.contains(shortName) else { continue }
-            let pts = road.points.map { project($0, origin: origin) }
-            var bestLen = 50.0
-            var bestSeg: ((Double, Double), (Double, Double))?
-            for i in 0..<(pts.count - 1) {
-                let a = pts[i], b = pts[i + 1]
-                let inA = a.0 >= minX && a.0 <= maxX && a.1 >= minY && a.1 <= maxY
-                let inB = b.0 >= minX && b.0 <= maxX && b.1 >= minY && b.1 <= maxY
-                guard inA || inB else { continue }
-                let len = hypot(b.0 - a.0, b.1 - a.1)
-                if len > bestLen {
-                    bestLen = len
-                    bestSeg = (a, b)
-                }
-            }
-            if let seg = bestSeg {
-                seenNames.insert(shortName)
-                let x1 = Int(seg.0.0.rounded()), y1 = Int(seg.0.1.rounded())
-                let x2 = Int(seg.1.0.rounded()), y2 = Int(seg.1.1.rounded())
-                lblItems.append("[\(x1),\(y1),\(x2),\(y2),\(json(shortName))]")
-            }
+        for item in lblCandidates.sorted(by: { $0.cls != $1.cls ? $0.cls > $1.cls : $0.len > $1.len }) {
+            guard lblItems.count < 3 else { break }
+            guard seenNames.insert(item.name).inserted else { continue }
+            let x1 = Int(item.a.0.rounded()), y1 = Int(item.a.1.rounded())
+            let x2 = Int(item.b.0.rounded()), y2 = Int(item.b.1.rounded())
+            lblItems.append("[\(x1),\(y1),\(x2),\(y2),\(json(item.name))]")
         }
         let lblExtra = lblItems.isEmpty ? "" : ",\"lbl\":[\(lblItems.joined(separator: ","))]"
 
