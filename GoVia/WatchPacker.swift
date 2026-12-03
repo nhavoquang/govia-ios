@@ -690,7 +690,7 @@ enum WatchPacker {
         return (bx, by, bestDist, bestSeg, hDeg)
     }
 
-    enum RerouteCase: Equatable {
+    enum RerouteCase {
         /// Case A: New route intersects or rejoins old route, or loops back near deviation start.
         case rejoinOldRoute(anchor: (Int, Int), grey: [[Int]])
         /// Case B: New route branches cleanly away without intersecting or returning to old route.
