@@ -10,6 +10,7 @@ struct ContentView: View {
     @State private var tab: AppTab = .map
     @State private var keyboardUp = false
     @AppStorage("defaultMode") private var defaultMode = TravelMode.moto.rawValue
+    @AppStorage("routeSimEnabled") private var routeSimEnabled = false
     /// Cài đặt > Ngôn ngữ. Changing it rebuilds the screens (the route and models are kept).
     @AppStorage(L10n.key) private var appLanguage = "system"
 
@@ -17,6 +18,13 @@ struct ContentView: View {
         ZStack(alignment: .bottom) {
             // The map stays alive under the other tabs, so it keeps its camera and route.
             MapScreen(nav: nav, location: location, keyboardUp: $keyboardUp, openWatch: { tab = .watch })
+
+            if tab == .map && routeSimEnabled && nav.route != nil && !keyboardUp {
+                RouteSimulatorPanel(sim: nav.simulator)
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 76)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
 
             if tab == .watch {
                 WatchScreen(nav: nav, link: nav.watchLink, openMap: { tab = .map })
@@ -42,7 +50,7 @@ struct ContentView: View {
             if let mode = TravelMode(rawValue: defaultMode) { nav.mode = mode }
         }
         .onChange(of: location.location) { loc in
-            if let loc { nav.streamWatchLocation(loc) }
+            if let loc, !nav.simulator.isActive { nav.streamWatchLocation(loc) }
         }
         .onOpenURL { url in
             if url.scheme == "govia" {

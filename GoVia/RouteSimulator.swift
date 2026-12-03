@@ -1,5 +1,6 @@
 import CoreLocation
 import Foundation
+import SwiftUI
 
 /// In-place route simulator for testing live `pos`, `vp`, `lbl`, `sl/nsl`, and off-route on Watch Fit 4 at a desk.
 @MainActor
@@ -9,6 +10,8 @@ final class RouteSimulator: ObservableObject {
     @Published var speedKmh: Double = 40
     @Published var simDist: Double = 0
     @Published var offRouteActive = false
+
+    var totalDist: Double { cumDist.last ?? 0 }
 
     private var coords: [CLLocationCoordinate2D] = []
     private var cumDist: [Double] = []
@@ -68,9 +71,14 @@ final class RouteSimulator: ObservableObject {
     }
 
     func triggerOffRoute(seconds: TimeInterval = 5.0) {
+        if !isActive { isActive = true }
         offRouteActive = true
         offRouteUntil = Date().addingTimeInterval(seconds)
         emitCurrent()
+    }
+
+    func togglePlay() {
+        if isPlaying { pause() } else { play() }
     }
 
     func stop() {
@@ -132,5 +140,93 @@ final class RouteSimulator: ObservableObject {
             timestamp: Date()
         )
         onLocation?(loc)
+    }
+}
+
+/// Compact floating control bar shown on Map when "Route Simulator (Test)" is enabled in Settings.
+struct RouteSimulatorPanel: View {
+    @ObservedObject var sim: RouteSimulator
+    private let presets: [Double] = [0, 20, 40, 60, 80]
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: "play.circle.fill")
+                    .foregroundStyle(sim.isPlaying ? .green : .purple)
+                Text(L("Giả lập", "Simulator"))
+                    .font(.caption.weight(.bold))
+                Text("\(Int(sim.simDist)) / \(Int(sim.totalDist)) m")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                if sim.offRouteActive {
+                    Text("OFF")
+                        .font(.caption2.weight(.bold))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(Color.orange.opacity(0.25), in: Capsule())
+                        .foregroundStyle(.orange)
+                }
+                Spacer()
+                Button {
+                    sim.togglePlay()
+                } label: {
+                    Image(systemName: sim.isPlaying ? "pause.fill" : "play.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 28, height: 28)
+                        .background(Theme.teal.opacity(0.2), in: Circle())
+                }
+                Button {
+                    sim.reset()
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 28, height: 28)
+                        .background(Color.primary.opacity(0.1), in: Circle())
+                }
+                Button {
+                    sim.jumpBeforeNextTurn()
+                } label: {
+                    Text("-100m")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .background(Color.blue.opacity(0.2), in: Capsule())
+                }
+                Button {
+                    sim.triggerOffRoute()
+                } label: {
+                    Text(L("Lệch", "Off"))
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 5)
+                        .background(Color.orange.opacity(0.22), in: Capsule())
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            HStack(spacing: 6) {
+                ForEach(presets, id: \.self) { kmh in
+                    let active = Int(sim.speedKmh) == Int(kmh)
+                    Button {
+                        sim.speedKmh = kmh
+                    } label: {
+                        Text("\(Int(kmh))")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 5)
+                            .background(active ? Theme.teal : Color.primary.opacity(0.08), in: Capsule())
+                            .foregroundStyle(active ? .white : .primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Text("km/h")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(10)
+        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.14)))
+        .shadow(color: .black.opacity(0.2), radius: 10, y: 4)
     }
 }

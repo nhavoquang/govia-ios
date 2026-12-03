@@ -12,6 +12,7 @@ struct SettingsScreen: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
     @AppStorage(L10n.key) private var appLanguage = "system"
+    @AppStorage("routeSimEnabled") private var routeSimEnabled = false
 
     private var version: String {
         let info = Bundle.main.infoDictionary
@@ -120,6 +121,20 @@ struct SettingsScreen: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+            }
+            Toggle(isOn: $routeSimEnabled) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "play.circle.fill", color: .purple)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("Giả lập chạy tuyến (Test)", "Route Simulator (Test)"))
+                        Text(L("Hiện thanh điều khiển chạy thử tại bàn", "Show desk-testing playback controls on Map"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .onChange(of: routeSimEnabled) { enabled in
+                if !enabled { nav.simulator.stop() }
             }
         } header: {
             Text(L("Chỉ đường", "Navigation"))
