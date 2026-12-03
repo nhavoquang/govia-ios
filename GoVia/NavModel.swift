@@ -318,9 +318,8 @@ final class NavModel: ObservableObject {
 
         // Evaluate off-route / reroute / Case A / Case B on iPhone so the watch stays ultra-light.
         var triggerRerouteNow = false
-        if let wRoute = watchRoute, wRoute.route.count >= 2 {
-            let projected = WatchPacker.project(location.coordinate, origin: wRoute.origin)
-            let snap = WatchPacker.snapPoint(projected, to: wRoute.route)
+        if let wRoute = watchRoute, wRoute.route.count >= 2,
+           let snap = WatchPacker.snapPoint(WatchPacker.project(location.coordinate, origin: wRoute.origin), to: wRoute.route) {
             let acc = location.horizontalAccuracy
 
             if let rCase = rerouteCase {

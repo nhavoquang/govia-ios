@@ -32,7 +32,11 @@ final class RouteSimulator: ObservableObject {
             let b = CLLocation(latitude: coords[i].latitude, longitude: coords[i].longitude)
             cumDist.append(cumDist[i - 1] + a.distance(from: b))
         }
-        turnDistances = route.turns.map { $0.distance }
+        var accDist = 0.0
+        turnDistances = route.turns.map {
+            accDist += $0.distance
+            return accDist
+        }
         simDist = 0
     }
 

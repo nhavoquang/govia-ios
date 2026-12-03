@@ -906,7 +906,7 @@ enum WatchPacker {
         let lblExtra = lblItems.isEmpty ? "" : ",\"lbl\":[\(lblItems.joined(separator: ","))]"
 
         let greyExtra = greyZ.map { ",\"g\":\"\($0)\"" } ?? ""
-        let roadCharBudget = max(0, 920 - 64 - waterZ.count - greyExtra.count - lblExtra.count)
+        let roadCharBudget = max(0, maxMessageBytes - 64 - waterZ.count - greyExtra.count - lblExtra.count)
         var roadZ = ""
         var prev = (0, 0)
         var usedPoints = 0

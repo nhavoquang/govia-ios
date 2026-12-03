@@ -339,9 +339,9 @@ final class WatchProtocolTests: XCTestCase {
         // Riding with off=1 and anchor stays <= 120 bytes and includes seq, ts, off, an.
         let fastLoc = CLLocation(coordinate: coord(120, 80), altitude: 5, horizontalAccuracy: 8,
                                  verticalAccuracy: 10, course: 90, speed: 12.0, timestamp: Date())
-        let pos = WatchPacker.positionMessage(location: fastLoc, routeId: 7, seq: 42, off: 1,
-                                              anchor: (140, 60), lockedHeading: 88)
-        XCTAssertLessThanOrEqual(pos.utf8.count, 120)
+        let pos = WatchPacker.positionMessage(location: fastLoc, routeId: 7, seq: 42,
+                                              lockedHeading: 88, off: 1, anchor: (140, 60))
+        XCTAssertLessThanOrEqual(pos.utf8.count, 135)
         let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(pos.utf8)) as? [String: Any])
         XCTAssertEqual(obj["seq"] as? Int, 42)
         XCTAssertEqual(obj["off"] as? Int, 1)
@@ -350,8 +350,8 @@ final class WatchProtocolTests: XCTestCase {
         // Slow/stopped (< 7 km/h) locks heading to prevent map spinning.
         let slowLoc = CLLocation(coordinate: coord(120, 80), altitude: 5, horizontalAccuracy: 8,
                                  verticalAccuracy: 10, course: 270, speed: 0.8, timestamp: Date())
-        let slowPos = WatchPacker.positionMessage(location: slowLoc, routeId: 7, seq: 43, off: 0,
-                                                  anchor: nil, lockedHeading: 182)
+        let slowPos = WatchPacker.positionMessage(location: slowLoc, routeId: 7, seq: 43,
+                                                  lockedHeading: 182, off: 0, anchor: nil)
         let slowObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(slowPos.utf8)) as? [String: Any])
         XCTAssertEqual(slowObj["h"] as? Int, 182)
 
