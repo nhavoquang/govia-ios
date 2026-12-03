@@ -82,6 +82,7 @@ final class NavModel: ObservableObject {
     private var lastAutoRerouteAt: Date = .distantPast
     private var previousRouteCoords: [CLLocationCoordinate2D] = []
     private var pendingRerouteClassification = false
+    private var lastSentTurnStreet = ""
 
     init() {
         watchLink.onMessage = { [weak self] text in
@@ -280,6 +281,7 @@ final class NavModel: ObservableObject {
         caseBStartedAt = nil
         onNewRouteConsecutive = 0
         pendingRerouteClassification = false
+        lastSentTurnStreet = ""
     }
 
     /// Periodic 0.55 s heartbeat: riding (`v >= 10 km/h`) streams `pos` every ~0.6 s;
@@ -320,8 +322,12 @@ final class NavModel: ObservableObject {
         var triggerRerouteNow = false
         var sl = 0, nsl = 0
         var snappedTraveledM: Int?
+        var upcomingStreet = ""
         if let wRoute = watchRoute, wRoute.route.count >= 2,
            let snap = WatchPacker.snapPoint(WatchPacker.project(location.coordinate, origin: wRoute.origin), to: wRoute.route) {
+            if let nextTurn = wRoute.turns.first(where: { $0.at >= snap.seg && !$0.street.isEmpty }) {
+                upcomingStreet = nextTurn.street
+            }
             var traveledM = 0.0
             for i in 0..<snap.seg where i + 1 < wRoute.route.count {
                 traveledM += hypot(Double(wRoute.route[i + 1][0] - wRoute.route[i][0]),
@@ -423,6 +429,11 @@ final class NavModel: ObservableObject {
 
         lastLivePosSentAt = now
         posSeq += 1
+        var turnNameToSend: String?
+        if !upcomingStreet.isEmpty && upcomingStreet != lastSentTurnStreet {
+            lastSentTurnStreet = upcomingStreet
+            turnNameToSend = upcomingStreet
+        }
         let posPacket = WatchPacker.positionMessage(
             location: location,
             routeId: routeId,
@@ -433,7 +444,8 @@ final class NavModel: ObservableObject {
             sl: sl,
             nsl: nsl,
             mode: watchSettings.mapMode,
-            traveledM: offState == 0 ? snappedTraveledM : nil
+            traveledM: offState == 0 ? snappedTraveledM : nil,
+            turnName: turnNameToSend
         )
 
         var packets: [String] = [posPacket]
@@ -448,7 +460,8 @@ final class NavModel: ObservableObject {
                 if let vp = WatchPacker.viewportMessage(features: lastFeatures, origin: origin,
                                                         center: location.coordinate, heading: heading,
                                                         routeId: routeId, radius: 320,
-                                                        greyZ: greyChanged ? currentGreyZ : nil) {
+                                                        greyZ: greyChanged ? currentGreyZ : nil,
+                                                        nextTurnStreet: upcomingStreet.isEmpty ? nil : upcomingStreet) {
                     packets.append(vp)
                     lastViewportCenter = location
                     if greyChanged { sentGreyZ = currentGreyZ }

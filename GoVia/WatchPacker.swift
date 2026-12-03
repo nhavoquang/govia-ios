@@ -598,7 +598,7 @@ enum WatchPacker {
                                 lockedHeading: Int? = nil, off: Int = 0,
                                 anchor: (Int, Int)? = nil, tsMs: Int64? = nil,
                                 sl: Int = 0, nsl: Int = 0, mode: Int = 0,
-                                traveledM: Int? = nil) -> String {
+                                traveledM: Int? = nil, turnName: String? = nil) -> String {
         let kmhRaw = location.speed >= 0 ? location.speed * 3.6 : 0
         let kmh = Int(kmhRaw.rounded())
         let acc = max(1, Int(location.horizontalAccuracy.rounded()))
@@ -636,6 +636,13 @@ enum WatchPacker {
         if sl > 0 { msg += ",\"sl\":\(sl)" }
         if nsl > 0 && nsl != sl { msg += ",\"nsl\":\(nsl)" }
         if mode != 0 { msg += ",\"m\":\(mode)" }
+        if let turnName, !turnName.isEmpty {
+            let shortTn = String(turnName.prefix(22))
+            let candidate = msg + ",\"tn\":" + json(shortTn) + "}"
+            if candidate.utf8.count <= 135 {
+                return candidate
+            }
+        }
         msg += "}"
         return msg
     }
@@ -828,7 +835,8 @@ enum WatchPacker {
     /// replaces `nav.roads` / `nav.water` / `nav.grey` in-place without accumulating whole-trip geometry in RAM.
     static func viewportMessage(features: MapFeatures, origin: CLLocationCoordinate2D,
                                 center: CLLocationCoordinate2D, heading: Double?, routeId: Int,
-                                radius: Double = 320, greyZ: String? = nil) -> String? {
+                                radius: Double = 320, greyZ: String? = nil,
+                                nextTurnStreet: String? = nil) -> String? {
         var (cx, cy) = project(center, origin: origin)
         if let heading, heading >= 0 {
             let rad = heading * .pi / 180
@@ -871,7 +879,9 @@ enum WatchPacker {
                     if len > bestLen { bestLen = len; bestSeg = (a, b) }
                 }
                 if let seg = bestSeg {
-                    lblCandidates.append((road.cls, bestLen, String(raw.prefix(14)), seg.0, seg.1))
+                    let isTurnRoad = nextTurnStreet.map { !$0.isEmpty && raw.localizedCaseInsensitiveContains($0) } ?? false
+                    let prio = isTurnRoad ? road.cls + 10 : road.cls
+                    lblCandidates.append((prio, bestLen, String(raw.prefix(14)), seg.0, seg.1))
                 }
             }
             var current: [(Double, Double)] = []
