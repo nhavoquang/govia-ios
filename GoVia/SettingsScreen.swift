@@ -285,6 +285,9 @@ struct WatchSettingsSection: View {
             if settings.showClock {
                 ClockPositionPicker(settings: settings)
             }
+            WristAnglePicker(settings: settings) {
+                nav.syncWatchSettingsNow()
+            }
             Toggle(isOn: $settings.autoStart) {
                 HStack(spacing: 12) {
                     IconTile(symbol: "play.fill")

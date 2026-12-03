@@ -608,6 +608,7 @@ final class NavModel: ObservableObject {
             var packed = WatchPacker.build(route: result, features: features)
             packed?.destinationName = name
             packed?.mode = mode.rawValue
+            packed?.wristOffsetDeg = watchSettings.wristOffsetDeg
             return packed
         }
         mapPending = true
@@ -691,6 +692,17 @@ final class NavModel: ObservableObject {
             let first = await group.next() ?? nil
             group.cancelAll()
             return first
+        }
+    }
+
+    /// Immediately pushes the latest watch settings (`{"t":"cfg",...,"wo":...}`) when connected.
+    func syncWatchSettingsNow() {
+        guard watchLink.canUse, !isSending else { return }
+        let msg = watchSettings.message
+        Task {
+            if await watchLink.sendLive([msg]) {
+                watchSettings.markSynced()
+            }
         }
     }
 

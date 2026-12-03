@@ -48,6 +48,8 @@ struct WatchRoute {
     var destinationName = ""
     /// Travel mode for the watch ETA: "moto" or "car".
     var mode = "moto"
+    /// Wrist Angle Offset in degrees [-60, +60].
+    var wristOffsetDeg = 0
 }
 
 /// Converts a route into the watch format and splits it into small JSON messages.
@@ -473,6 +475,9 @@ enum WatchPacker {
             header += ",\"dst\":" + json(String(route.destinationName.prefix(40)))
         }
         header += ",\"md\":\"\(route.mode)\""
+        if route.wristOffsetDeg != 0 {
+            header += ",\"wo\":\(route.wristOffsetDeg)"
+        }
         header += "}"
         let nameMessages = chunk(kind: "names", key: "d", items: route.names.map { label in
             var z = ""
