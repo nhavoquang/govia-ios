@@ -70,10 +70,10 @@ struct WearEngineConfig {
         return result
     }
 
-    /// Ways of giving the callback scheme to the Huawei sign-in: the bare scheme, or the full
-    /// "scheme://callback" entered in the Huawei form.
+    /// Ways of giving the callback scheme to the Huawei sign-in: try the full "scheme://callback"
+    /// first (required by current Huawei Health on the very first tap), falling back to the bare scheme.
     var schemeVariants: [String] {
-        callbackScheme.contains("://") ? [callbackScheme] : [callbackScheme, callbackScheme + "://callback"]
+        callbackScheme.contains("://") ? [callbackScheme] : [callbackScheme + "://callback", callbackScheme]
     }
 
     /// Names of the settings that are still empty.
