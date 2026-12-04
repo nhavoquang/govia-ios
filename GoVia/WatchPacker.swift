@@ -600,7 +600,9 @@ enum WatchPacker {
                                 anchor: (Int, Int)? = nil, tsMs: Int64? = nil,
                                 sl: Int = 0, nsl: Int = 0, mode: Int = 0,
                                 traveledM: Int? = nil, turnDistM: Int? = nil,
-                                turnName: String? = nil) -> String {
+                                turnName: String? = nil,
+                                ext1: String? = nil, ext1Color: Int = 0,
+                                ext2: String? = nil, ext2Color: Int = 0) -> String {
         let kmhRaw = location.speed >= 0 ? location.speed * 3.6 : 0
         let kmh = Int(kmhRaw.rounded())
         let acc = max(1, Int(location.horizontalAccuracy.rounded()))
@@ -639,6 +641,16 @@ enum WatchPacker {
         if sl > 0 { msg += ",\"sl\":\(sl)" }
         if nsl > 0 && nsl != sl { msg += ",\"nsl\":\(nsl)" }
         if mode != 0 { msg += ",\"m\":\(mode)" }
+        if let ext1, !ext1.isEmpty {
+            let s1 = Self.trimWholeWords(ext1, maxChars: 18)
+            let c = msg + ",\"e1\":" + json(s1) + (ext1Color > 0 ? ",\"c1\":\(min(3, ext1Color))" : "")
+            if c.utf8.count < 134 { msg = c }
+        }
+        if let ext2, !ext2.isEmpty {
+            let s2 = Self.trimWholeWords(ext2, maxChars: 18)
+            let c = msg + ",\"e2\":" + json(s2) + (ext2Color > 0 ? ",\"c2\":\(min(3, ext2Color))" : "")
+            if c.utf8.count < 134 { msg = c }
+        }
         if let turnName, !turnName.isEmpty {
             let shortTn = Self.trimWholeWords(turnName, maxChars: 28)
             let candidate = msg + ",\"tn\":" + json(shortTn) + "}"
@@ -919,7 +931,7 @@ enum WatchPacker {
                     }
                 }
                 if let seg = bestSeg {
-                    let clean = Self.asciiStreetLabel(raw)
+                    let clean = Self.vietnameseStreetLabel(raw)
                     if !clean.isEmpty {
                         let isTurnRoad = nextTurnStreet.map { !$0.isEmpty && raw.localizedCaseInsensitiveContains($0) } ?? false
                         let isCurrentRoad = seg.dist <= 38.0
@@ -1017,15 +1029,16 @@ enum WatchPacker {
             }
         }
         if roadDetail >= 2 && showAlerts && !features.places.isEmpty {
-            let alerts = features.places.compactMap { pl -> (Double, Int, Int)? in
+            let alerts = features.places.compactMap { pl -> (Double, Int, Int, Int)? in
                 let p = project(pl.location, origin: origin)
                 let d = hypot(p.0 - cx, p.1 - cy)
-                guard d <= effRadius else { return nil }
-                return (d, Int(p.0.rounded()), Int(p.1.rounded()))
+                guard d <= min(effRadius, 500.0) else { return nil }
+                let kind = pl.kind == "f" || pl.kind == "h" ? 2 : 1
+                return (d, Int(p.0.rounded()), Int(p.1.rounded()), kind)
             }.sorted { $0.0 < $1.0 }.prefix(2)
             if !alerts.isEmpty {
-                let list = alerts.map { "[\($0.1),\($0.2)]" }.joined(separator: ",")
-                gtExtra += ",\"al\":[\(list)]"
+                let list = alerts.map { "[\($0.1),\($0.2),\($0.3),\(Int($0.0.rounded()))]" }.joined(separator: ",")
+                gtExtra += ",\"poi\":[\(list)]"
             }
         }
 
@@ -1071,6 +1084,19 @@ enum WatchPacker {
             return String(cut[..<space]).trimmingCharacters(in: .whitespaces)
         }
         return cut.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Keeps clean Vietnamese diacritics (`à, á, ệ, ơ, ư, đ...`), strips only redundant prefixes,
+    /// and trims at whole-word boundary (<= 22 chars) so long names never lose their final letter.
+    static func vietnameseStreetLabel(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["Đường ", "Phố ", "Đại lộ ", "Quốc lộ ", "Ngõ ", "Hẻm ", "Kiệt ", "Duong ", "Pho ", "Dai lo "] {
+            if s.lowercased().hasPrefix(prefix.lowercased()) {
+                s = String(s.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
+                break
+            }
+        }
+        return trimWholeWords(s, maxChars: 22)
     }
 
     /// Strips Vietnamese prefixes/diacritics to clean uppercase ASCII (<= 22 chars, never chopping mid-word).

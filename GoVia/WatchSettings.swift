@@ -47,6 +47,16 @@ final class WatchSettings: ObservableObject {
     /// The watch picks the one for its own shape.
     @Published var clockRect: CGPoint { didSet { save() } }
     @Published var clockRound: CGPoint { didSet { save() } }
+    /// Left-corridor HUD positions (fractions of screen, x in 0..0.32) for rect & round faces:
+    /// trip (4-stat box), sl (speed limit), ext1 & ext2 (spare future badges).
+    @Published var hudTripRect: CGPoint { didSet { save() } }
+    @Published var hudSlRect: CGPoint { didSet { save() } }
+    @Published var hudExt1Rect: CGPoint { didSet { save() } }
+    @Published var hudExt2Rect: CGPoint { didSet { save() } }
+    @Published var hudTripRound: CGPoint { didSet { save() } }
+    @Published var hudSlRound: CGPoint { didSet { save() } }
+    @Published var hudExt1Round: CGPoint { didSet { save() } }
+    @Published var hudExt2Round: CGPoint { didSet { save() } }
     @Published var faceShape: FaceShape { didSet { defaults.set(faceShape.rawValue, forKey: "watch.faceShape") } }
     @Published var autoStart: Bool { didSet { save() } }
     @Published var vibrate: Bool { didSet { save() } }
@@ -81,6 +91,14 @@ final class WatchSettings: ObservableObject {
         showClock = defaults.object(forKey: "watch.showClock") as? Bool ?? false
         clockRect = Self.point(defaults.array(forKey: "watch.clockRect")) ?? ClockZone.defaultPoint(.rectangle)
         clockRound = Self.point(defaults.array(forKey: "watch.clockRound")) ?? ClockZone.defaultPoint(.round)
+        hudTripRect = Self.point(defaults.array(forKey: "watch.hud.trip.rect")) ?? CGPoint(x: 0.16, y: 0.42)
+        hudSlRect = Self.point(defaults.array(forKey: "watch.hud.sl.rect")) ?? CGPoint(x: 0.17, y: 0.75)
+        hudExt1Rect = Self.point(defaults.array(forKey: "watch.hud.e1.rect")) ?? CGPoint(x: 0.16, y: 0.17)
+        hudExt2Rect = Self.point(defaults.array(forKey: "watch.hud.e2.rect")) ?? CGPoint(x: 0.16, y: 0.62)
+        hudTripRound = Self.point(defaults.array(forKey: "watch.hud.trip.round")) ?? CGPoint(x: 0.20, y: 0.42)
+        hudSlRound = Self.point(defaults.array(forKey: "watch.hud.sl.round")) ?? CGPoint(x: 0.22, y: 0.72)
+        hudExt1Round = Self.point(defaults.array(forKey: "watch.hud.e1.round")) ?? CGPoint(x: 0.22, y: 0.22)
+        hudExt2Round = Self.point(defaults.array(forKey: "watch.hud.e2.round")) ?? CGPoint(x: 0.22, y: 0.58)
         faceShape = FaceShape(rawValue: defaults.string(forKey: "watch.faceShape") ?? "") ?? .rectangle
         autoStart = defaults.object(forKey: "watch.autoStart") as? Bool ?? true
         vibrate = defaults.object(forKey: "watch.vibrate") as? Bool ?? true
@@ -102,6 +120,14 @@ final class WatchSettings: ObservableObject {
         defaults.set(showClock, forKey: "watch.showClock")
         defaults.set([Double(clockRect.x), Double(clockRect.y)], forKey: "watch.clockRect")
         defaults.set([Double(clockRound.x), Double(clockRound.y)], forKey: "watch.clockRound")
+        defaults.set([Double(hudTripRect.x), Double(hudTripRect.y)], forKey: "watch.hud.trip.rect")
+        defaults.set([Double(hudSlRect.x), Double(hudSlRect.y)], forKey: "watch.hud.sl.rect")
+        defaults.set([Double(hudExt1Rect.x), Double(hudExt1Rect.y)], forKey: "watch.hud.e1.rect")
+        defaults.set([Double(hudExt2Rect.x), Double(hudExt2Rect.y)], forKey: "watch.hud.e2.rect")
+        defaults.set([Double(hudTripRound.x), Double(hudTripRound.y)], forKey: "watch.hud.trip.round")
+        defaults.set([Double(hudSlRound.x), Double(hudSlRound.y)], forKey: "watch.hud.sl.round")
+        defaults.set([Double(hudExt1Round.x), Double(hudExt1Round.y)], forKey: "watch.hud.e1.round")
+        defaults.set([Double(hudExt2Round.x), Double(hudExt2Round.y)], forKey: "watch.hud.e2.round")
         defaults.set(autoStart, forKey: "watch.autoStart")
         defaults.set(vibrate, forKey: "watch.vibrate")
         defaults.set(keepScreenOn, forKey: "watch.keepScreenOn")
@@ -130,11 +156,41 @@ final class WatchSettings: ObservableObject {
         defaults.set(false, forKey: "watch.needsSync")
     }
 
-    /// {"t":"cfg","as":1,"vb":1,"ks":1,"zm":0,"th":"dark","lg":"vi","ck":1,"cr":[775,46],"cc":[700,200]};
-    /// see docs/watch-protocol.md. `cr` / `cc`: clock centre on rectangular / round faces, in ‰ of width and height.
+    func resetHudDefaults() {
+        clockRect = ClockZone.defaultPoint(.rectangle)
+        clockRound = ClockZone.defaultPoint(.round)
+        hudTripRect = CGPoint(x: 0.16, y: 0.42)
+        hudSlRect = CGPoint(x: 0.17, y: 0.75)
+        hudExt1Rect = CGPoint(x: 0.16, y: 0.17)
+        hudExt2Rect = CGPoint(x: 0.16, y: 0.62)
+        hudTripRound = CGPoint(x: 0.20, y: 0.42)
+        hudSlRound = CGPoint(x: 0.22, y: 0.72)
+        hudExt1Round = CGPoint(x: 0.22, y: 0.22)
+        hudExt2Round = CGPoint(x: 0.22, y: 0.58)
+    }
+
+    /// Dynamic quality parameters driven from iOS -> Watch so Fit 3/4 stay light while GT/future watches run richer.
+    var dynamicFrameIntervalMs: Int {
+        switch roadDetail {
+        case .light: return 280
+        case .medium: return 240
+        case .full: return 180
+        }
+    }
+    var dynamicSmoothRadiusM: Int { roadDetail == .full ? 240 : 160 }
+    var dynamicMaxLabels: Int { roadDetail == .full ? 6 : 3 }
+
+    /// {"t":"cfg",...}; includes dynamic quality params (`dt`, `smR`, `ml`, `sb`, `sa`, `sz`) and `hud` permille layout.
     var message: String {
         func permille(_ p: CGPoint) -> String { "[\(Int((p.x * 1000).rounded())),\(Int((p.y * 1000).rounded()))]" }
-        return "{\"t\":\"cfg\",\"as\":\(autoStart ? 1 : 0),\"vb\":\(vibrate ? 1 : 0),\"ks\":\(keepScreenOn ? 1 : 0),\"zm\":\(zoom.rawValue),\"th\":\"\(theme.rawValue)\",\"lg\":\"\(L10n.code)\",\"ck\":\(showClock ? 1 : 0),\"cr\":\(permille(clockRect)),\"cc\":\(permille(clockRound)),\"wo\":\(wristOffsetDeg),\"m\":\(mapMode)}"
+        func pm(_ v: CGFloat) -> Int { max(0, min(1000, Int((v * 1000).rounded()))) }
+        let trip = faceShape == .round ? hudTripRound : hudTripRect
+        let sl = faceShape == .round ? hudSlRound : hudSlRect
+        let e1 = faceShape == .round ? hudExt1Round : hudExt1Rect
+        let e2 = faceShape == .round ? hudExt2Round : hudExt2Rect
+        let hud = "[\(pm(trip.x)),\(pm(trip.y)),\(pm(sl.x)),\(pm(sl.y)),\(pm(e1.x)),\(pm(e1.y)),\(pm(e2.x)),\(pm(e2.y))]"
+        let isGT = roadDetail == .full
+        return "{\"t\":\"cfg\",\"as\":\(autoStart ? 1 : 0),\"vb\":\(vibrate ? 1 : 0),\"ks\":\(keepScreenOn ? 1 : 0),\"zm\":\(zoom.rawValue),\"th\":\"\(theme.rawValue)\",\"lg\":\"\(L10n.code)\",\"ck\":\(showClock ? 1 : 0),\"cr\":\(permille(clockRect)),\"cc\":\(permille(clockRound)),\"wo\":\(wristOffsetDeg),\"m\":\(mapMode),\"dt\":\(dynamicFrameIntervalMs),\"smR\":\(dynamicSmoothRadiusM),\"ml\":\(dynamicMaxLabels),\"sb\":\(isGT && showBlocks ? 1 : 0),\"sa\":\(isGT && showAlerts ? 1 : 0),\"sz\":\(isGT && showZoomCtrl ? 1 : 0),\"hud\":\(hud)}"
     }
 
     private static func point(_ array: [Any]?) -> CGPoint? {

@@ -346,6 +346,9 @@ struct WatchSettingsSection: View {
             if settings.showClock {
                 ClockPositionPicker(settings: settings)
             }
+            HudLayoutPicker(settings: settings) {
+                nav.syncWatchSettingsNow()
+            }
             WristAnglePicker(settings: settings) {
                 nav.syncWatchSettingsNow()
             }
