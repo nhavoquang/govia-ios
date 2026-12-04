@@ -318,26 +318,36 @@ final class NavModel: ObservableObject {
             lockedHeading = Int(location.course.rounded()) % 360
         }
 
-        // Evaluate off-route / reroute / Case A / Case B + speed limits + traveledM in a single snapPoint pass.
+        // Evaluate off-route / reroute / Case A / Case B + speed limits + traveledM + exact turn distance `td` + snappedCoord.
         var triggerRerouteNow = false
         var sl = 0, nsl = 0
         var snappedTraveledM: Int?
+        var nextTurnDistM: Int?
+        var snappedCoord: CLLocationCoordinate2D?
         var upcomingStreet = ""
         if let wRoute = watchRoute, wRoute.route.count >= 2,
            let snap = WatchPacker.snapPoint(WatchPacker.project(location.coordinate, origin: wRoute.origin), to: wRoute.route) {
-            if let nextTurn = wRoute.turns.first(where: { $0.at >= snap.seg && !$0.street.isEmpty }) {
-                upcomingStreet = nextTurn.street
+            // Unproject snapped point back to lat/lon so `vp` extraction stays centered on the road despite GPS jitter.
+            let latRad = wRoute.origin.latitude * .pi / 180
+            snappedCoord = CLLocationCoordinate2D(
+                latitude: wRoute.origin.latitude + snap.y / 110_540.0,
+                longitude: wRoute.origin.longitude + snap.x / max(10_000.0, cos(latRad) * 111_320.0)
+            )
+            // Compute cumulative polyline distances once to get exact `snappedS` and `nextTurnS - snappedS` (`td`).
+            var cum = [Double](repeating: 0, count: wRoute.route.count)
+            for i in 1..<wRoute.route.count {
+                cum[i] = cum[i - 1] + hypot(Double(wRoute.route[i][0] - wRoute.route[i - 1][0]),
+                                            Double(wRoute.route[i][1] - wRoute.route[i - 1][1]))
             }
-            var traveledM = 0.0
-            for i in 0..<snap.seg where i + 1 < wRoute.route.count {
-                traveledM += hypot(Double(wRoute.route[i + 1][0] - wRoute.route[i][0]),
-                                   Double(wRoute.route[i + 1][1] - wRoute.route[i][1]))
-            }
-            if snap.seg < wRoute.route.count {
-                traveledM += hypot(snap.x - Double(wRoute.route[snap.seg][0]),
-                                   snap.y - Double(wRoute.route[snap.seg][1]))
-            }
+            let traveledM = cum[min(snap.seg, cum.count - 1)] +
+                hypot(snap.x - Double(wRoute.route[min(snap.seg, wRoute.route.count - 1)][0]),
+                      snap.y - Double(wRoute.route[min(snap.seg, wRoute.route.count - 1)][1]))
             snappedTraveledM = Int(traveledM.rounded())
+            if let nextTurn = wRoute.turns.first(where: { cum[min(max(0, $0.at), cum.count - 1)] > traveledM + 2.0 }) ?? wRoute.turns.last {
+                let turnS = cum[min(max(0, nextTurn.at), cum.count - 1)]
+                nextTurnDistM = max(0, Int((turnS - traveledM).rounded()))
+                if !nextTurn.street.isEmpty { upcomingStreet = nextTurn.street }
+            }
             if !wRoute.speeds.isEmpty {
                 let info = WatchPacker.speedLimitInfo(at: traveledM, speeds: wRoute.speeds)
                 sl = info.sl
@@ -445,25 +455,31 @@ final class NavModel: ObservableObject {
             nsl: watchSettings.showSpeedLimit ? nsl : 0,
             mode: watchSettings.mapMode,
             traveledM: offState == 0 ? snappedTraveledM : nil,
+            turnDistM: offState == 0 ? nextTurnDistM : nil,
             turnName: turnNameToSend
         )
 
         var packets: [String] = [posPacket]
 
-        // Send `vp` independently (~160 m moved) or when `grey` overlay changes.
+        // Send `vp` independently (~150 m moved) centered on `snappedCoord` (never raw jittery GPS),
+        // or when `grey` overlay changes.
         let greyChanged = currentGreyZ != sentGreyZ
         if let origin = watchRoute?.origin {
             let needVp = !lastFeatures.roads.isEmpty &&
-                (force || lastViewportCenter == nil || location.distance(from: lastViewportCenter!) >= 160)
+                (force || lastViewportCenter == nil || location.distance(from: lastViewportCenter!) >= 150)
             if needVp {
                 let heading = location.course >= 0 && location.speed > 0.8 ? location.course : nil
+                let vpCenter = (offState == 0 ? snappedCoord : nil) ?? location.coordinate
+                let isGT = watchSettings.roadDetail == .full
                 if let vp = WatchPacker.viewportMessage(features: lastFeatures, origin: origin,
-                                                        center: location.coordinate, heading: heading,
-                                                        routeId: routeId, radius: 320,
+                                                        center: vpCenter, heading: heading,
+                                                        routeId: routeId, radius: 340,
                                                         greyZ: greyChanged ? currentGreyZ : nil,
                                                         nextTurnStreet: upcomingStreet.isEmpty ? nil : upcomingStreet,
                                                         roadDetail: watchSettings.roadDetail.rawValue,
-                                                        includeLabels: watchSettings.showStreetNames) {
+                                                        includeLabels: watchSettings.showStreetNames,
+                                                        showBlocks: isGT && watchSettings.showBlocks,
+                                                        showAlerts: isGT && watchSettings.showAlerts) {
                     packets.append(vp)
                     lastViewportCenter = location
                     if greyChanged { sentGreyZ = currentGreyZ }

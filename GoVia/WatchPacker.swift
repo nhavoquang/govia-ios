@@ -599,7 +599,8 @@ enum WatchPacker {
                                 lockedHeading: Int? = nil, off: Int = 0,
                                 anchor: (Int, Int)? = nil, tsMs: Int64? = nil,
                                 sl: Int = 0, nsl: Int = 0, mode: Int = 0,
-                                traveledM: Int? = nil, turnName: String? = nil) -> String {
+                                traveledM: Int? = nil, turnDistM: Int? = nil,
+                                turnName: String? = nil) -> String {
         let kmhRaw = location.speed >= 0 ? location.speed * 3.6 : 0
         let kmh = Int(kmhRaw.rounded())
         let acc = max(1, Int(location.horizontalAccuracy.rounded()))
@@ -631,6 +632,7 @@ enum WatchPacker {
         let ts = tsMs ?? Int64(location.timestamp.timeIntervalSince1970.rounded())
         var msg = "{\"t\":\"pos\",\"id\":\(routeId),\"seq\":\(seq),\"ts\":\(ts),\"ll\":[\(lat),\(lon)],\"v\":\(kmh),\"h\":\(heading),\"a\":\(acc),\"off\":\(off)"
         if let traveledM, off == 0 { msg += ",\"s\":\(traveledM)" }
+        if let turnDistM, off == 0 { msg += ",\"td\":\(max(0, turnDistM))" }
         if let anchor {
             msg += ",\"an\":[\(anchor.0),\(anchor.1)]"
         }
@@ -854,31 +856,36 @@ enum WatchPacker {
     /// replaces `nav.roads` / `nav.water` / `nav.grey` in-place without accumulating whole-trip geometry in RAM.
     static func viewportMessage(features: MapFeatures, origin: CLLocationCoordinate2D,
                                 center: CLLocationCoordinate2D, heading: Double?, routeId: Int,
-                                radius: Double = 320, greyZ: String? = nil,
+                                radius: Double = 340, greyZ: String? = nil,
                                 nextTurnStreet: String? = nil,
                                 roadDetail: Int = 1,
-                                includeLabels: Bool = true) -> String? {
+                                includeLabels: Bool = true,
+                                showBlocks: Bool = false,
+                                showAlerts: Bool = false) -> String? {
         var (cx, cy) = project(center, origin: origin)
         if let heading, heading >= 0 {
             let rad = heading * .pi / 180
             cx += sin(rad) * 80
             cy += cos(rad) * 80
         }
-        let minX = cx - radius, maxX = cx + radius
-        let minY = cy - radius, maxY = cy + radius
+        let effRadius = max(320.0, radius)
+        let r2 = effRadius * effRadius
+        let minX = cx - effRadius, maxX = cx + effRadius
+        let minY = cy - effRadius, maxY = cy + effRadius
 
         // Fast lat/lon bounding-box pre-filter before projecting roads (avoids projecting far-away roads on long trips).
-        let latMargin = (radius + 140) / 110_540
-        let lonMargin = (radius + 140) / max(10_000, cos(center.latitude * .pi / 180) * 111_320)
+        let latMargin = (effRadius + 140) / 110_540
+        let lonMargin = (effRadius + 140) / max(10_000, cos(center.latitude * .pi / 180) * 111_320)
         let minLat = center.latitude - latMargin, maxLat = center.latitude + latMargin
         let minLon = center.longitude - lonMargin, maxLon = center.longitude + lonMargin
 
         let minRoadCls = roadDetail == 0 ? 2 : (roadDetail == 1 ? 1 : 0)
-        let maxRoadPts = roadDetail == 0 ? 60 : (roadDetail == 1 ? 120 : 200)
+        let maxRoadPts = roadDetail == 0 ? 65 : (roadDetail == 1 ? 125 : 220)
+        let vpByteBudget = roadDetail >= 2 ? 1450 : maxMessageBytes
 
-        // Single pass: clip nearby roads to the local box AND collect label candidates.
+        // Single pass: clip nearby roads to circular radius >= 320 m AND collect main + side label candidates.
         var candidates: [(cls: Int, dist: Double, pts: [[Int]])] = []
-        var lblCandidates: [(cls: Int, len: Double, name: String, a: (Double, Double), b: (Double, Double))] = []
+        var lblCandidates: [(isMain: Bool, prio: Int, dist: Double, len: Double, name: String, a: (Double, Double), b: (Double, Double))] = []
         for road in features.roads where road.points.count >= 2 && road.cls >= minRoadCls {
             var rMinLat = Double.greatestFiniteMagnitude, rMaxLat = -Double.greatestFiniteMagnitude
             var rMinLon = Double.greatestFiniteMagnitude, rMaxLon = -Double.greatestFiniteMagnitude
@@ -892,16 +899,17 @@ enum WatchPacker {
 
             let projected = road.points.map { project($0, origin: origin) }
             if includeLabels, let raw = road.name, !raw.isEmpty {
-                // Pick the actual straight polyline segment (p0 -> p1) inside the viewport closest to the rider
-                // so the label midpoint sits 100% on the road centerline (never cutting across a curve).
+                // Pick the actual straight polyline segment (p0 -> p1) inside the circular viewport closest to rider
+                // so the label midpoint sits 100% on the road centerline.
                 var bestSeg: (a: (Double, Double), b: (Double, Double), len: Double, dist: Double)?
                 for i in 0..<(projected.count - 1) {
                     let p0 = projected[i], p1 = projected[i + 1]
                     let mx = (p0.0 + p1.0) * 0.5, my = (p0.1 + p1.1) * 0.5
-                    guard mx >= minX && mx <= maxX && my >= minY && my <= maxY else { continue }
+                    let dc2 = (mx - cx) * (mx - cx) + (my - cy) * (my - cy)
+                    guard dc2 <= r2 else { continue }
                     let segLen = hypot(p1.0 - p0.0, p1.1 - p0.1)
                     guard segLen >= 16.0 else { continue }
-                    let dc = hypot(mx - cx, my - cy)
+                    let dc = dc2.squareRoot()
                     if let cur = bestSeg {
                         if dc < cur.dist - 15 || (abs(dc - cur.dist) <= 15 && segLen > cur.len) {
                             bestSeg = (p0, p1, segLen, dc)
@@ -914,9 +922,9 @@ enum WatchPacker {
                     let clean = Self.asciiStreetLabel(raw)
                     if !clean.isEmpty {
                         let isTurnRoad = nextTurnStreet.map { !$0.isEmpty && raw.localizedCaseInsensitiveContains($0) } ?? false
-                        let isCurrentRoad = seg.dist <= 40.0
-                        let prio = (isCurrentRoad ? 20 : 0) + (isTurnRoad ? 10 : 0) + road.cls
-                        lblCandidates.append((prio, seg.len, clean, seg.a, seg.b))
+                        let isCurrentRoad = seg.dist <= 38.0
+                        let prio = (isTurnRoad ? 12 : 0) + road.cls * 2
+                        lblCandidates.append((isCurrentRoad, prio, seg.dist, seg.len, clean, seg.a, seg.b))
                     }
                 }
             }
@@ -936,7 +944,7 @@ enum WatchPacker {
             }
             for i in 0..<projected.count {
                 let p = projected[i]
-                let inside = p.0 >= minX && p.0 <= maxX && p.1 >= minY && p.1 <= maxY
+                let inside = (p.0 - cx) * (p.0 - cx) + (p.1 - cy) * (p.1 - cy) <= r2
                 if inside {
                     if current.isEmpty, i > 0 { current.append(projected[i - 1]) }
                     current.append(p)
@@ -962,24 +970,67 @@ enum WatchPacker {
             }
         }
 
-        // Select up to 2 deduplicated main street labels when enabled (or send [] to clear when disabled).
+        // Hard label quota: 1 slot for main/current road + up to 3 distinct side/intersecting roads (5 on GT Full).
         var lblItems: [String] = []
         if includeLabels {
             var seenNames = Set<String>()
-            for item in lblCandidates.sorted(by: { $0.cls != $1.cls ? $0.cls > $1.cls : $0.len > $1.len }) {
-                guard lblItems.count < 2 else { break }
+            let mainLimit = 1
+            let sideLimit = roadDetail >= 2 ? 5 : 3
+            var mainCount = 0
+            var sideCount = 0
+            let mainPool = lblCandidates.filter { $0.isMain }.sorted { $0.dist < $1.dist }
+            for item in mainPool {
+                guard mainCount < mainLimit else { break }
                 guard seenNames.insert(item.name).inserted else { continue }
                 let x1 = Int(item.a.0.rounded()), y1 = Int(item.a.1.rounded())
                 let x2 = Int(item.b.0.rounded()), y2 = Int(item.b.1.rounded())
-                lblItems.append("[\(x1),\(y1),\(x2),\(y2),\(json(item.name))]")
+                lblItems.append("[\(x1),\(y1),\(x2),\(y2),\(json(item.name)),1]")
+                mainCount += 1
+            }
+            let sidePool = lblCandidates.filter { !$0.isMain }.sorted {
+                if $0.prio != $1.prio { return $0.prio > $1.prio }
+                return $0.dist < $1.dist
+            }
+            for item in sidePool {
+                guard sideCount < sideLimit else { break }
+                guard seenNames.insert(item.name).inserted else { continue }
+                let x1 = Int(item.a.0.rounded()), y1 = Int(item.a.1.rounded())
+                let x2 = Int(item.b.0.rounded()), y2 = Int(item.b.1.rounded())
+                lblItems.append("[\(x1),\(y1),\(x2),\(y2),\(json(item.name)),0]")
+                sideCount += 1
             }
         }
         let lblExtra = includeLabels
             ? (lblItems.isEmpty ? "" : ",\"lbl\":[\(lblItems.joined(separator: ","))]")
             : ",\"lbl\":[]"
 
+        // GT-only optional 2D flat green/block polygons & alert markers (never sent on Light/Medium).
+        var gtExtra = ""
+        if roadDetail >= 2 && showBlocks && !features.green.isEmpty {
+            let boxCorners = [(minX, minY), (maxX, maxY)]
+            let clipped = water(features.green, origin: origin, around: boxCorners, margin: 0, maxPoints: 48)
+            if !clipped.isEmpty {
+                let polys = clipped.prefix(8).map { ring in
+                    "[" + ring.flatMap { [$0[0], $0[1]] }.map(String.init).joined(separator: ",") + "]"
+                }
+                gtExtra += ",\"blk\":[\(polys.joined(separator: ","))]"
+            }
+        }
+        if roadDetail >= 2 && showAlerts && !features.places.isEmpty {
+            let alerts = features.places.compactMap { pl -> (Double, Int, Int)? in
+                let p = project(pl.coordinate, origin: origin)
+                let d = hypot(p.0 - cx, p.1 - cy)
+                guard d <= effRadius else { return nil }
+                return (d, Int(p.0.rounded()), Int(p.1.rounded()))
+            }.sorted { $0.0 < $1.0 }.prefix(2)
+            if !alerts.isEmpty {
+                let list = alerts.map { "[\($0.1),\($0.2)]" }.joined(separator: ",")
+                gtExtra += ",\"al\":[\(list)]"
+            }
+        }
+
         let greyExtra = greyZ.map { ",\"g\":\"\($0)\"" } ?? ""
-        let roadCharBudget = max(0, maxMessageBytes - 64 - waterZ.count - greyExtra.count - lblExtra.count)
+        let roadCharBudget = max(0, vpByteBudget - 64 - waterZ.count - greyExtra.count - lblExtra.count - gtExtra.count)
         var roadZ = ""
         var prev = (0, 0)
         var usedPoints = 0
@@ -995,12 +1046,13 @@ enum WatchPacker {
             prev = p
             usedPoints += item.pts.count
         }
-        guard !roadZ.isEmpty || !waterZ.isEmpty || greyZ != nil || !lblExtra.isEmpty else { return nil }
+        guard !roadZ.isEmpty || !waterZ.isEmpty || greyZ != nil || !lblExtra.isEmpty || !gtExtra.isEmpty else { return nil }
         var out = "{\"t\":\"vp\",\"id\":\(routeId)"
         if !roadZ.isEmpty { out += ",\"r\":\"\(roadZ)\"" }
         if !waterZ.isEmpty { out += ",\"w\":\"\(waterZ)\"" }
         if let greyZ { out += ",\"g\":\"\(greyZ)\"" }
         if !lblExtra.isEmpty { out += lblExtra }
+        if !gtExtra.isEmpty { out += gtExtra }
         out += "}"
         return out
     }

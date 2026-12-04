@@ -51,17 +51,22 @@ struct WristAnglePicker: View {
                                 .stroke(Color.primary.opacity(0.2), lineWidth: 2)
                         )
 
-                    // Reference arc [-60°, +60°]
+                    // Reference arc [-90°, +90°]
                     Circle()
-                        .trim(from: 0, to: 1.0 / 3.0)
-                        .stroke(Color.white.opacity(0.15), style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                        .rotationEffect(.degrees(-150))
+                        .trim(from: 0, to: 0.5)
+                        .stroke(Color.white.opacity(0.18), style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .rotationEffect(.degrees(-180))
                         .frame(width: radius * 2, height: radius * 2)
 
-                    // 0° vertical reference tick
+                    // 0° and ±45° / ±90° reference ticks
                     Path { p in
-                        p.move(to: CGPoint(x: center.x, y: center.y - radius - 8))
-                        p.addLine(to: CGPoint(x: center.x, y: center.y - radius + 6))
+                        for tickDeg in [-90.0, -45.0, 0.0, 45.0, 90.0] {
+                            let tr = tickDeg * .pi / 180
+                            let outer = tickDeg == 0 ? radius + 8 : radius + 5
+                            let inner = tickDeg == 0 ? radius - 6 : radius - 4
+                            p.move(to: CGPoint(x: center.x + CGFloat(sin(tr)) * outer, y: center.y - CGFloat(cos(tr)) * outer))
+                            p.addLine(to: CGPoint(x: center.x + CGFloat(sin(tr)) * inner, y: center.y - CGFloat(cos(tr)) * inner))
+                        }
                     }
                     .stroke(Color.white.opacity(0.45), lineWidth: 2)
 
@@ -95,10 +100,13 @@ struct WristAnglePicker: View {
                             let dx = value.location.x - center.x
                             let dy = center.y - value.location.y
                             let deg = Int((atan2(dx, dy) * 180 / .pi).rounded())
-                            let clamped = max(-60, min(60, -deg))
+                            var clamped = max(-90, min(90, -deg))
+                            for snap in [-90, -45, -30, 0, 30, 45, 90] {
+                                if abs(clamped - snap) <= 2 { clamped = snap; break }
+                            }
                             if clamped != settings.wristOffsetDeg {
                                 settings.wristOffsetDeg = clamped
-                                if (clamped == 0 || clamped == 30 || clamped == -30) && lastSnap != clamped {
+                                if (clamped == 0 || abs(clamped) == 30 || abs(clamped) == 45 || abs(clamped) == 90) && lastSnap != clamped {
                                     lastSnap = clamped
                                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                 }
@@ -111,10 +119,12 @@ struct WristAnglePicker: View {
             }
             .frame(width: 170, height: 196)
 
-            HStack(spacing: 8) {
-                presetButton(30, label: L("+30° (Trái)", "+30° (Left)"))
-                presetButton(0, label: L("0° (Đặt lại)", "0° (Reset)"))
-                presetButton(-30, label: L("-30° (Phải)", "-30° (Right)"))
+            HStack(spacing: 6) {
+                presetButton(45, label: "+45°")
+                presetButton(30, label: "+30°")
+                presetButton(0, label: "0°")
+                presetButton(-30, label: "-30°")
+                presetButton(-45, label: "-45°")
             }
         }
         .padding(.vertical, 6)

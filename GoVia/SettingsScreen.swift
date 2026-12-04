@@ -295,6 +295,29 @@ struct WatchSettingsSection: View {
                 .pickerStyle(.menu)
                 .onChange(of: settings.roadDetail) { _ in nav.syncWatchSettingsNow() }
             }
+            if settings.roadDetail == .full {
+                Toggle(isOn: $settings.showBlocks) {
+                    HStack(spacing: 12) {
+                        IconTile(symbol: "building.2.fill", color: .indigo)
+                        Text(L("Khối nhà phẳng 2D (GT)", "2D building blocks (GT)"))
+                    }
+                }
+                .onChange(of: settings.showBlocks) { _ in nav.syncWatchSettingsNow() }
+                Toggle(isOn: $settings.showAlerts) {
+                    HStack(spacing: 12) {
+                        IconTile(symbol: "exclamationmark.triangle.fill", color: .orange)
+                        Text(L("Cảnh báo camera / đèn đỏ (GT)", "Camera / signal alerts (GT)"))
+                    }
+                }
+                .onChange(of: settings.showAlerts) { _ in nav.syncWatchSettingsNow() }
+                Toggle(isOn: $settings.showZoomCtrl) {
+                    HStack(spacing: 12) {
+                        IconTile(symbol: "plus.forwardslash.minus", color: .gray)
+                        Text(L("Nút +/- trên mặt tròn 466", "+/- buttons on 466 round face"))
+                    }
+                }
+                .onChange(of: settings.showZoomCtrl) { _ in nav.syncWatchSettingsNow() }
+            }
             Toggle(isOn: $settings.showStreetNames) {
                 HStack(spacing: 12) {
                     IconTile(symbol: "signpost.right.fill", color: .teal)

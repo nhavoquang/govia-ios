@@ -57,12 +57,16 @@ final class WatchSettings: ObservableObject {
     @Published var showStreetNames: Bool { didSet { save() } }
     @Published var showSpeedLimit: Bool { didSet { save() } }
     @Published var roadDetail: RoadDetail { didSet { save() } }
+    /// High-detail GT-only options (OFF by default; ignored on Fit 3/4 Light/Medium).
+    @Published var showBlocks: Bool { didSet { save() } }
+    @Published var showAlerts: Bool { didSet { save() } }
+    @Published var showZoomCtrl: Bool { didSet { save() } }
     /// Dual-Mode: 0 = Live Stream `vp` (default), 1 = Offline City Tiles + Auto-Fallback.
     @Published var mapMode: Int { didSet { save() } }
-    /// Wrist Angle Offset in degrees [-60, +60] for comfortable riding angle.
+    /// Wrist Angle Offset in degrees [-90, +90] for comfortable riding angle.
     @Published var wristOffsetDeg: Int {
         didSet {
-            let clamped = max(-60, min(60, wristOffsetDeg))
+            let clamped = max(-90, min(90, wristOffsetDeg))
             if wristOffsetDeg != clamped { wristOffsetDeg = clamped; return }
             save()
         }
@@ -86,8 +90,11 @@ final class WatchSettings: ObservableObject {
         showStreetNames = defaults.object(forKey: "watch.sn") as? Bool ?? false
         showSpeedLimit = defaults.object(forKey: "watch.sp") as? Bool ?? false
         roadDetail = RoadDetail(rawValue: defaults.object(forKey: "watch.rd") as? Int ?? 0) ?? .light
+        showBlocks = defaults.object(forKey: "watch.blk") as? Bool ?? false
+        showAlerts = defaults.object(forKey: "watch.al") as? Bool ?? false
+        showZoomCtrl = defaults.object(forKey: "watch.zc") as? Bool ?? false
         mapMode = defaults.integer(forKey: "watch.mapMode")
-        wristOffsetDeg = max(-60, min(60, defaults.integer(forKey: "watch.wo")))
+        wristOffsetDeg = max(-90, min(90, defaults.integer(forKey: "watch.wo")))
         needsSync = defaults.bool(forKey: "watch.needsSync")
     }
 
@@ -103,6 +110,9 @@ final class WatchSettings: ObservableObject {
         defaults.set(showStreetNames, forKey: "watch.sn")
         defaults.set(showSpeedLimit, forKey: "watch.sp")
         defaults.set(roadDetail.rawValue, forKey: "watch.rd")
+        defaults.set(showBlocks, forKey: "watch.blk")
+        defaults.set(showAlerts, forKey: "watch.al")
+        defaults.set(showZoomCtrl, forKey: "watch.zc")
         defaults.set(mapMode, forKey: "watch.mapMode")
         defaults.set(wristOffsetDeg, forKey: "watch.wo")
         needsSync = true
