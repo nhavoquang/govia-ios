@@ -1018,7 +1018,7 @@ enum WatchPacker {
         }
         if roadDetail >= 2 && showAlerts && !features.places.isEmpty {
             let alerts = features.places.compactMap { pl -> (Double, Int, Int)? in
-                let p = project(pl.coordinate, origin: origin)
+                let p = project(pl.location, origin: origin)
                 let d = hypot(p.0 - cx, p.1 - cy)
                 guard d <= effRadius else { return nil }
                 return (d, Int(p.0.rounded()), Int(p.1.rounded()))

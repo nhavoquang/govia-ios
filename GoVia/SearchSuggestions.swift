@@ -41,7 +41,7 @@ final class SearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterD
     }
 
     /// Strips meaningless Apple Maps placeholder subtitles like "Search Nearby" / "Tìm kiếm gần đây".
-    private static func cleanSubtitle(_ raw: String, title: String) -> String {
+    nonisolated private static func cleanSubtitle(_ raw: String, title: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
         let low = trimmed.lowercased()
