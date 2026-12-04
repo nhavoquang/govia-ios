@@ -18,12 +18,14 @@ final class WatchSettingsTests: XCTestCase {
         XCTAssertEqual(object["vb"] as? Int, 0)
         XCTAssertEqual(object["as"] as? Int, 1)
         XCTAssertEqual(object["ks"] as? Int, 1)
-        XCTAssertEqual(object["ck"] as? Int, 1)
+        XCTAssertEqual(object["ck"] as? Int, 0)
         XCTAssertEqual(object["cr"] as? [Int], [775, 46])
         XCTAssertEqual(object["cc"] as? [Int], [700, 200])
         XCTAssertTrue(settings.needsSync)
         settings.clockRect = CGPoint(x: 0.75, y: 0.5)
         XCTAssertEqual((try JSONSerialization.jsonObject(with: Data(settings.message.utf8)) as? [String: Any])?["cr"] as? [Int], [750, 500])
+        settings.showClock = true
+        XCTAssertEqual((try JSONSerialization.jsonObject(with: Data(settings.message.utf8)) as? [String: Any])?["ck"] as? Int, 1)
         settings.showClock = false
         XCTAssertEqual((try JSONSerialization.jsonObject(with: Data(settings.message.utf8)) as? [String: Any])?["ck"] as? Int, 0)
         L10n.vietnamese = false
