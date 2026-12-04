@@ -663,20 +663,25 @@ enum WatchPacker {
                 break
             }
         }
+        // Before the first entry (e.g. at traveled == 0 when first sample is at 20-40 m), use its limit.
+        if cur == 0, let first = speeds.first(where: { $0.count >= 2 && $0[1] > 0 }) {
+            cur = first[1]
+        }
         return (cur, dist <= 150 ? next : 0, dist)
     }
 
     /// Fallback speed-limit profile along `route` inferred from road class when OSM/MVT has no `maxspeed` tag:
     /// primary/trunk (cls 3) -> 60 km/h, secondary/tertiary (cls 2) -> 50 km/h, residential (cls 1) -> 40 km/h.
     static func inferredSpeedLimits(along route: [[Int]], roads: [RoadLine], origin: CLLocationCoordinate2D) -> [[Int]] {
-        guard route.count >= 2, !roads.isEmpty else { return [] }
+        guard route.count >= 2 else { return [] }
         let fallbackRoads = roads.compactMap { r -> RoadLine? in
             guard r.points.count >= 2, r.cls >= 1 else { return nil }
             let lim = r.maxspeed ?? (r.cls >= 3 ? 60 : (r.cls == 2 ? 50 : 40))
             return RoadLine(cls: r.cls, name: r.name, points: r.points, maxspeed: lim)
         }
         let pts = route.map { (Double($0[0]), Double($0[1])) }
-        return speedLimits(along: pts, roads: fallbackRoads, origin: origin)
+        let computed = speedLimits(along: pts, roads: fallbackRoads, origin: origin)
+        return computed.isEmpty ? [[0, 50]] : computed
     }
 
     /// Encodes a short polyline (`<= 35` points, relative to `origin`) as delta `z` string for `grey`.
@@ -881,20 +886,21 @@ enum WatchPacker {
 
             let projected = road.points.map { project($0, origin: origin) }
             if let raw = road.name, !raw.isEmpty {
-                var bestLen = 50.0
-                var bestSeg: ((Double, Double), (Double, Double))?
-                for i in 0..<(projected.count - 1) {
-                    let a = projected[i], b = projected[i + 1]
-                    let inA = a.0 >= minX && a.0 <= maxX && a.1 >= minY && a.1 <= maxY
-                    let inB = b.0 >= minX && b.0 <= maxX && b.1 >= minY && b.1 <= maxY
-                    guard inA || inB else { continue }
-                    let len = hypot(b.0 - a.0, b.1 - a.1)
-                    if len > bestLen { bestLen = len; bestSeg = (a, b) }
+                var firstIn: (Double, Double)?
+                var lastIn: (Double, Double)?
+                for p in projected {
+                    if p.0 >= minX && p.0 <= maxX && p.1 >= minY && p.1 <= maxY {
+                        if firstIn == nil { firstIn = p }
+                        lastIn = p
+                    }
                 }
-                if let seg = bestSeg {
-                    let isTurnRoad = nextTurnStreet.map { !$0.isEmpty && raw.localizedCaseInsensitiveContains($0) } ?? false
-                    let prio = isTurnRoad ? road.cls + 10 : road.cls
-                    lblCandidates.append((prio, bestLen, String(raw.prefix(14)), seg.0, seg.1))
+                if let a = firstIn, let b = lastIn {
+                    let chordLen = hypot(b.0 - a.0, b.1 - a.1)
+                    if chordLen >= 18.0 {
+                        let isTurnRoad = nextTurnStreet.map { !$0.isEmpty && raw.localizedCaseInsensitiveContains($0) } ?? false
+                        let prio = isTurnRoad ? road.cls + 10 : road.cls
+                        lblCandidates.append((prio, chordLen, String(raw.prefix(14)), a, b))
+                    }
                 }
             }
             var current: [(Double, Double)] = []
