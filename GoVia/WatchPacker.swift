@@ -640,7 +640,7 @@ enum WatchPacker {
         if nsl > 0 && nsl != sl { msg += ",\"nsl\":\(nsl)" }
         if mode != 0 { msg += ",\"m\":\(mode)" }
         if let turnName, !turnName.isEmpty {
-            let shortTn = String(turnName.prefix(22))
+            let shortTn = Self.trimWholeWords(turnName, maxChars: 28)
             let candidate = msg + ",\"tn\":" + json(shortTn) + "}"
             if candidate.utf8.count <= 135 {
                 return candidate
@@ -1062,16 +1062,30 @@ enum WatchPacker {
         "{\"t\":\"vp\",\"id\":\(routeId),\"g\":\"\(greyZ)\"}"
     }
 
-    /// Strips Vietnamese prefixes/diacritics to concise uppercase ASCII (<= 14 chars) for the watch stroke font.
+    /// Trims to `maxChars` without chopping the last letter off the final word.
+    static func trimWholeWords(_ raw: String, maxChars: Int) -> String {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard s.count > maxChars else { return s }
+        let cut = String(s.prefix(maxChars))
+        if let space = cut.lastIndex(of: " "), space > cut.startIndex {
+            return String(cut[..<space]).trimmingCharacters(in: .whitespaces)
+        }
+        return cut.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Strips Vietnamese prefixes/diacritics to clean uppercase ASCII (<= 22 chars, never chopping mid-word).
     static func asciiStreetLabel(_ raw: String) -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        for prefix in ["Đường ", "Phố ", "Ngõ ", "Hẻm ", "Duong ", "Pho "] {
-            if s.hasPrefix(prefix) { s = String(s.dropFirst(prefix.count)); break }
+        for prefix in ["Đường ", "Phố ", "Đại lộ ", "Quốc lộ ", "Ngõ ", "Hẻm ", "Kiệt ", "Duong ", "Pho ", "Dai lo "] {
+            if s.lowercased().hasPrefix(prefix.lowercased()) {
+                s = String(s.dropFirst(prefix.count))
+                break
+            }
         }
         s = s.replacingOccurrences(of: "đ", with: "d").replacingOccurrences(of: "Đ", with: "D")
         s = s.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
         let allowed = s.uppercased().filter { ($0 >= "A" && $0 <= "Z") || ($0 >= "0" && $0 <= "9") || $0 == " " }
-        return String(allowed.prefix(14)).trimmingCharacters(in: .whitespaces)
+        return trimWholeWords(allowed, maxChars: 22)
     }
 
     // MARK: Compact integers (zigzag + 5-bit varint, 64-char alphabet)

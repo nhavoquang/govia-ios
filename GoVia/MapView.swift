@@ -63,6 +63,43 @@ struct MapView: UIViewRepresentable {
         private var pin: MLNPointAnnotation?
         private var centeredOnUser = false
         private var lastArrowHeading: Double = 0
+        private var lastTrimCoord: CLLocationCoordinate2D?
+
+        /// Trims the travelled portion of `route` behind `pos`, returning `[snappedPoint] + remainingVertices`.
+        /// Falls back to full `route` if `pos` is > 120 m off-route.
+        private static func remainingRoute(_ route: [CLLocationCoordinate2D], from pos: CLLocationCoordinate2D) -> [CLLocationCoordinate2D] {
+            guard route.count >= 2 else { return route }
+            let latScale = 110_540.0
+            let lonScale = max(10_000.0, cos(pos.latitude * .pi / 180) * 111_320.0)
+            var bestSeg = 0
+            var bestT = 0.0
+            var bestDist2 = Double.greatestFiniteMagnitude
+            for i in 0..<(route.count - 1) {
+                let ax = (route[i].longitude - pos.longitude) * lonScale
+                let ay = (route[i].latitude - pos.latitude) * latScale
+                let bx = (route[i + 1].longitude - pos.longitude) * lonScale
+                let by = (route[i + 1].latitude - pos.latitude) * latScale
+                let dx = bx - ax, dy = by - ay
+                let len2 = dx * dx + dy * dy
+                let t = len2 > 0 ? max(0, min(1, -(ax * dx + ay * dy) / len2)) : 0
+                let px = ax + dx * t, py = ay + dy * t
+                let d2 = px * px + py * py
+                if d2 < bestDist2 {
+                    bestDist2 = d2
+                    bestSeg = i
+                    bestT = t
+                }
+            }
+            guard bestDist2 <= 120.0 * 120.0 else { return route }
+            let a = route[bestSeg], b = route[bestSeg + 1]
+            let snapped = CLLocationCoordinate2D(
+                latitude: a.latitude + (b.latitude - a.latitude) * bestT,
+                longitude: a.longitude + (b.longitude - a.longitude) * bestT
+            )
+            var out: [CLLocationCoordinate2D] = [snapped]
+            out.append(contentsOf: route[(bestSeg + 1)...])
+            return out.count >= 2 ? out : route
+        }
 
         private static func makeArrowImage() -> UIImage {
             let size = CGSize(width: 40, height: 40)
@@ -242,13 +279,35 @@ struct MapView: UIViewRepresentable {
                 altSource.shape = shapes.isEmpty ? nil : MLNShapeCollectionFeature(shapes: shapes)
             }
 
-            // Chosen route line.
-            if parent.routeVersion != shownRouteVersion,
+            // Chosen route line: trim travelled portion behind the arrow as live GPS or Simulator advances.
+            let routeChanged = parent.routeVersion != shownRouteVersion
+            var trimNeeded = routeChanged
+            if !trimNeeded, let loc = parent.liveLocation, parent.route.count >= 2 {
+                if let prev = lastTrimCoord {
+                    let moved = CLLocation(latitude: prev.latitude, longitude: prev.longitude)
+                        .distance(from: CLLocation(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude))
+                    if moved >= 3.0 { trimNeeded = true }
+                } else {
+                    trimNeeded = true
+                }
+            }
+            if trimNeeded,
                let source = map.style?.source(withIdentifier: "govia-route") as? MLNShapeSource {
                 shownRouteVersion = parent.routeVersion
-                var coords = parent.route
-                source.shape = coords.count >= 2
-                    ? MLNPolylineFeature(coordinates: &coords, count: UInt(coords.count)) : nil
+                if parent.route.count >= 2 {
+                    var coords: [CLLocationCoordinate2D]
+                    if let loc = parent.liveLocation, CLLocationCoordinate2DIsValid(loc.coordinate) {
+                        coords = Self.remainingRoute(parent.route, from: loc.coordinate)
+                        lastTrimCoord = loc.coordinate
+                    } else {
+                        coords = parent.route
+                        lastTrimCoord = nil
+                    }
+                    source.shape = MLNPolylineFeature(coordinates: &coords, count: UInt(coords.count))
+                } else {
+                    lastTrimCoord = nil
+                    source.shape = nil
+                }
             }
 
             // Fit the camera when a new set of routes arrives (all of them, so every choice is

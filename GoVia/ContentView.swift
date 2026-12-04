@@ -355,7 +355,9 @@ struct MapScreen: View {
                         searchFocused = false
                         nav.choose(place, from: location.location)
                     } label: {
-                        PlaceRow(symbol: "mappin", color: .secondary, title: place.name, detail: place.detail)
+                        PlaceRow(symbol: "mappin", color: .secondary,
+                                 title: place.name, detail: place.detail,
+                                 distanceText: distanceBadge(to: place.coordinate))
                     }
                     .buttonStyle(.plain)
                     Divider().padding(.leading, 60)
@@ -365,6 +367,12 @@ struct MapScreen: View {
         .frame(maxHeight: 300)
         .scrollDismissesKeyboard(.immediately)
         .floatingCard(radius: 20)
+    }
+
+    private func distanceBadge(to target: CLLocationCoordinate2D) -> String? {
+        guard let here = location.location else { return nil }
+        let d = here.distance(from: CLLocation(latitude: target.latitude, longitude: target.longitude))
+        return NavModel.distanceText(d)
     }
 
     // MARK: Bottom card
@@ -596,12 +604,13 @@ struct WatchDot: View {
     }
 }
 
-/// One row of a place list: tinted icon, name, detail.
+/// One row of a place list: tinted icon, prominent title, 2-line detailed address subtitle, optional distance.
 struct PlaceRow: View {
     var symbol: String
     var color: Color
     var title: String
     var detail: String
+    var distanceText: String? = nil
 
     var body: some View {
         HStack(spacing: 12) {
@@ -610,13 +619,25 @@ struct PlaceRow: View {
                 .foregroundStyle(color)
                 .frame(width: 34, height: 34)
                 .background(Color.primary.opacity(0.07), in: Circle())
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).foregroundStyle(.primary).lineLimit(1)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
                 if !detail.isEmpty {
-                    Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
                 }
             }
-            Spacer(minLength: 0)
+            Spacer(minLength: 4)
+            if let distanceText, !distanceText.isEmpty {
+                Text(distanceText)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(.vertical, 10)
         .padding(.horizontal, 14)

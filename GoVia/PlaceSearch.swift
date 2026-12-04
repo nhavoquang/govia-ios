@@ -62,6 +62,33 @@ struct PlaceSearch {
         }
     }
 
+    /// Builds a detailed, non-redundant address subtitle from a `CLPlacemark`
+    /// ordered from street number -> street -> ward -> district -> city.
+    static func formatAddress(from placemark: CLPlacemark, excluding title: String = "") -> String {
+        let street = [placemark.subThoroughfare, placemark.thoroughfare]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        let rawParts: [String?] = [
+            street.isEmpty ? nil : street,
+            placemark.subLocality,
+            placemark.subAdministrativeArea,
+            placemark.locality,
+            placemark.administrativeArea
+        ]
+        let normTitle = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var out: [String] = []
+        for raw in rawParts {
+            guard let part = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !part.isEmpty else { continue }
+            let low = part.lowercased()
+            if !normTitle.isEmpty && low == normTitle { continue }
+            if out.contains(where: { $0.lowercased() == low }) { continue }
+            out.append(part)
+        }
+        if !out.isEmpty { return out.joined(separator: ", ") }
+        return placemark.title ?? ""
+    }
+
     /// Apple Maps place search (built into iOS, free, no key).
     func searchApple(_ text: String, near: CLLocationCoordinate2D?) async -> [Place] {
         let request = MKLocalSearch.Request()
@@ -71,9 +98,9 @@ struct PlaceSearch {
         }
         guard let response = try? await MKLocalSearch(request: request).start() else { return [] }
         return response.mapItems.prefix(8).map { item in
-            Place(name: item.name ?? text,
-                  detail: item.placemark.title ?? "",
-                  coordinate: item.placemark.coordinate)
+            let title = item.name ?? text
+            let detail = Self.formatAddress(from: item.placemark, excluding: title)
+            return Place(name: title, detail: detail, coordinate: item.placemark.coordinate)
         }
     }
 

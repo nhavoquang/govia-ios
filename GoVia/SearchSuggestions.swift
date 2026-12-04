@@ -40,18 +40,33 @@ final class SearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterD
         suggestions = []
     }
 
+    /// Strips meaningless Apple Maps placeholder subtitles like "Search Nearby" / "Tìm kiếm gần đây".
+    private static func cleanSubtitle(_ raw: String, title: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        let low = trimmed.lowercased()
+        let placeholders = ["search nearby", "tìm kiếm gần đây", "tim kiem gan day", "nearby", "gần đây"]
+        if placeholders.contains(low) || low == title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+            return ""
+        }
+        return trimmed
+    }
+
     /// Turns a suggestion into a place with coordinates.
     func resolve(_ suggestion: Suggestion) async -> Place? {
         let request = MKLocalSearch.Request(completion: suggestion.completion)
         guard let item = try? await MKLocalSearch(request: request).start().mapItems.first else { return nil }
-        return Place(name: item.name ?? suggestion.title,
-                     detail: suggestion.subtitle.isEmpty ? (item.placemark.title ?? "") : suggestion.subtitle,
-                     coordinate: item.placemark.coordinate)
+        let title = item.name ?? suggestion.title
+        let formatted = PlaceSearch.formatAddress(from: item.placemark, excluding: title)
+        let detail = formatted.isEmpty ? suggestion.subtitle : formatted
+        return Place(name: title, detail: detail, coordinate: item.placemark.coordinate)
     }
 
     nonisolated func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
         let items = completer.results.prefix(8).map {
-            Suggestion(title: $0.title, subtitle: $0.subtitle, completion: $0)
+            Suggestion(title: $0.title,
+                       subtitle: Self.cleanSubtitle($0.subtitle, title: $0.title),
+                       completion: $0)
         }
         Task { @MainActor in self.suggestions = Array(items) }
     }
