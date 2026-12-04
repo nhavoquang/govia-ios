@@ -175,6 +175,14 @@ struct SettingsScreen: View {
                 Spacer()
                 Text(version).foregroundStyle(.secondary)
             }
+            NavigationLink {
+                WatchLogScreen(link: link)
+            } label: {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "terminal.fill", color: .gray)
+                    Text(L("Log kết nối", "Connection log"))
+                }
+            }
             // Opens the Telegram app when installed, otherwise the web page.
             if let url = URL(string: "https://t.me/goviasupport") {
                 Link(destination: url) {
@@ -342,5 +350,42 @@ struct WatchSettingsSection: View {
             Text(L("Được gửi sang đồng hồ cùng lộ trình khi bạn bấm \"Gửi lên đồng hồ\". Bản đồ sáng tốn pin hơn bản đồ tối.", "Sent to the watch with the route when you tap \"Send to watch\". The light map uses more battery than the dark one."))
         }
         .tint(Theme.teal)
+    }
+}
+
+/// Diagnostic log viewer moved out of the Watch tab into Settings -> Log.
+private struct WatchLogScreen: View {
+    @ObservedObject var link: HuaweiWatchLink
+    @State private var copied = false
+
+    var body: some View {
+        ScrollView {
+            if link.sdkLog.isEmpty {
+                Text(L("Chưa có log nào.", "No log entries yet."))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding()
+            } else {
+                Text(link.sdkLog.joined(separator: "\n"))
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding()
+            }
+        }
+        .background(Color(.systemGroupedBackground))
+        .navigationTitle(L("Log kết nối", "Connection log"))
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(copied ? L("Đã chép", "Copied") : L("Sao chép", "Copy")) {
+                    UIPasteboard.general.string = link.sdkLog.joined(separator: "\n")
+                    copied = true
+                }
+                .disabled(link.sdkLog.isEmpty)
+            }
+        }
     }
 }

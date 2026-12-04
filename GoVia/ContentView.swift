@@ -197,7 +197,8 @@ struct MapScreen: View {
                     alternativesVersion: nav.alternativesVersion,
                     onSelectRoute: { nav.selectRoute($0) },
                     recenterToken: recenterToken,
-                    userLocation: location.location?.coordinate,
+                    userLocation: (nav.lastLiveLocation ?? location.location)?.coordinate,
+                    liveLocation: nav.lastLiveLocation ?? location.location,
                     onPick: { coordinate in
                         searchFocused = false
                         nav.setDestination(coordinate, from: location.location)

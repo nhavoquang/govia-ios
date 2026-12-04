@@ -65,7 +65,7 @@ final class NavModel: ObservableObject {
     private var activeWatchRouteId: Int?
     private var lastLivePosSentAt: Date = .distantPast
     private var lastViewportCenter: CLLocation?
-    private var lastLiveLocation: CLLocation?
+    @Published private(set) var lastLiveLocation: CLLocation?
     private var liveBeaconTask: Task<Void, Never>?
     private var posSeq: Int = 0
     private var lockedHeading: Int?

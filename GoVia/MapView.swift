@@ -17,6 +17,7 @@ struct MapView: UIViewRepresentable {
     var onSelectRoute: (Int) -> Void = { _ in }
     var recenterToken: Int
     var userLocation: CLLocationCoordinate2D?
+    var liveLocation: CLLocation? = nil
     var onPick: (CLLocationCoordinate2D) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -61,6 +62,32 @@ struct MapView: UIViewRepresentable {
         private var shownRecenter = 0
         private var pin: MLNPointAnnotation?
         private var centeredOnUser = false
+        private var lastArrowHeading: Double = 0
+
+        private static func makeArrowImage() -> UIImage {
+            let size = CGSize(width: 40, height: 40)
+            let renderer = UIGraphicsImageRenderer(size: size)
+            return renderer.image { ctx in
+                let cg = ctx.cgContext
+                let path = UIBezierPath()
+                path.move(to: CGPoint(x: 20, y: 4))
+                path.addLine(to: CGPoint(x: 33, y: 34))
+                path.addLine(to: CGPoint(x: 20, y: 27))
+                path.addLine(to: CGPoint(x: 7, y: 34))
+                path.close()
+
+                cg.saveGState()
+                cg.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 3, color: UIColor.black.withAlphaComponent(0.35).cgColor)
+                UIColor.white.setStroke()
+                path.lineWidth = 4.5
+                path.lineJoinStyle = .round
+                path.stroke()
+                cg.restoreGState()
+
+                UIColor(red: 0.08, green: 0.70, blue: 0.60, alpha: 1.0).setFill()
+                path.fill()
+            }
+        }
 
         init(_ parent: MapView) {
             self.parent = parent
@@ -125,6 +152,19 @@ struct MapView: UIViewRepresentable {
 
             style.addLayer(casing)
             style.addLayer(line)
+
+            // Navigation arrow puck (rotates along route/GPS heading and follows live/simulated movement).
+            style.setImage(Self.makeArrowImage(), forName: "govia-arrow")
+            let puckSource = MLNShapeSource(identifier: "govia-puck", shape: nil, options: nil)
+            style.addSource(puckSource)
+            let puckLayer = MLNSymbolStyleLayer(identifier: "govia-puck-layer", source: puckSource)
+            puckLayer.iconImageName = NSExpression(forConstantValue: "govia-arrow")
+            puckLayer.iconRotationAlignment = NSExpression(forConstantValue: "map")
+            puckLayer.iconRotation = NSExpression(forKeyPath: "h")
+            puckLayer.iconAllowsOverlap = NSExpression(forConstantValue: true)
+            puckLayer.iconIgnoresPlacement = NSExpression(forConstantValue: true)
+            style.addLayer(puckLayer)
+
             styleReady = true
             shownRouteVersion = -1
             shownAlternatives = -1
@@ -167,6 +207,21 @@ struct MapView: UIViewRepresentable {
             }
 
             guard styleReady else { return }
+
+            // Navigation arrow puck synced to real GPS or RouteSimulator.
+            if let puckSource = map.style?.source(withIdentifier: "govia-puck") as? MLNShapeSource {
+                if let loc = parent.liveLocation, CLLocationCoordinate2DIsValid(loc.coordinate) {
+                    if map.showsUserLocation { map.showsUserLocation = false }
+                    if loc.course >= 0 { lastArrowHeading = loc.course }
+                    let feature = MLNPointFeature()
+                    feature.coordinate = loc.coordinate
+                    feature.attributes = ["h": lastArrowHeading]
+                    puckSource.shape = feature
+                } else {
+                    if !map.showsUserLocation { map.showsUserLocation = true }
+                    puckSource.shape = nil
+                }
+            }
 
             // Grey routes to choose from.
             let newSet = parent.alternativesVersion != shownAlternatives
