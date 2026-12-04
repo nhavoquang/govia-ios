@@ -888,18 +888,25 @@ enum WatchPacker {
             if let raw = road.name, !raw.isEmpty {
                 var firstIn: (Double, Double)?
                 var lastIn: (Double, Double)?
+                var minDistToCenter = Double.greatestFiniteMagnitude
                 for p in projected {
                     if p.0 >= minX && p.0 <= maxX && p.1 >= minY && p.1 <= maxY {
                         if firstIn == nil { firstIn = p }
                         lastIn = p
+                        let dc = hypot(p.0 - cx, p.1 - cy)
+                        if dc < minDistToCenter { minDistToCenter = dc }
                     }
                 }
                 if let a = firstIn, let b = lastIn {
                     let chordLen = hypot(b.0 - a.0, b.1 - a.1)
-                    if chordLen >= 18.0 {
-                        let isTurnRoad = nextTurnStreet.map { !$0.isEmpty && raw.localizedCaseInsensitiveContains($0) } ?? false
-                        let prio = isTurnRoad ? road.cls + 10 : road.cls
-                        lblCandidates.append((prio, chordLen, String(raw.prefix(14)), a, b))
+                    if chordLen >= 22.0 {
+                        let clean = Self.asciiStreetLabel(raw)
+                        if !clean.isEmpty {
+                            let isTurnRoad = nextTurnStreet.map { !$0.isEmpty && raw.localizedCaseInsensitiveContains($0) } ?? false
+                            let isCurrentRoad = minDistToCenter <= 35.0
+                            let prio = (isCurrentRoad ? 20 : 0) + (isTurnRoad ? 10 : 0) + road.cls
+                            lblCandidates.append((prio, chordLen, clean, a, b))
+                        }
                     }
                 }
             }
@@ -985,6 +992,18 @@ enum WatchPacker {
     /// Lightweight `vp` update that only sets or clears the Case A old-route grey overlay.
     static func greyOverlayMessage(greyZ: String, routeId: Int) -> String {
         "{\"t\":\"vp\",\"id\":\(routeId),\"g\":\"\(greyZ)\"}"
+    }
+
+    /// Strips Vietnamese prefixes/diacritics to concise uppercase ASCII (<= 14 chars) for the watch stroke font.
+    static func asciiStreetLabel(_ raw: String) -> String {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        for prefix in ["Đường ", "Phố ", "Ngõ ", "Hẻm ", "Duong ", "Pho "] {
+            if s.hasPrefix(prefix) { s = String(s.dropFirst(prefix.count)); break }
+        }
+        s = s.replacingOccurrences(of: "đ", with: "d").replacingOccurrences(of: "Đ", with: "D")
+        s = s.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
+        let allowed = s.uppercased().filter { ($0 >= "A" && $0 <= "Z") || ($0 >= "0" && $0 <= "9") || $0 == " " }
+        return String(allowed.prefix(14)).trimmingCharacters(in: .whitespaces)
     }
 
     // MARK: Compact integers (zigzag + 5-bit varint, 64-char alphabet)
