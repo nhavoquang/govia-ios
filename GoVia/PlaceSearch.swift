@@ -62,9 +62,9 @@ struct PlaceSearch {
         }
     }
 
-    /// Builds a detailed, non-redundant address subtitle from a `CLPlacemark`
+    /// Builds a detailed, non-redundant address subtitle from an `MKPlacemark`
     /// ordered from street number -> street -> ward -> district -> city.
-    static func formatAddress(from placemark: CLPlacemark, excluding title: String = "") -> String {
+    static func formatAddress(from placemark: MKPlacemark, excluding title: String = "") -> String {
         let street = [placemark.subThoroughfare, placemark.thoroughfare]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
