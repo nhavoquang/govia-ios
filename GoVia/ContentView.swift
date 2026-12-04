@@ -183,9 +183,25 @@ struct MapScreen: View {
     var openWatch: () -> Void
 
     @State private var recenterToken = 0
+    @State private var isFollowingUser = false
     @State private var showWatchPreview = false
     @StateObject private var completer = SearchCompleter()
     @FocusState private var searchFocused: Bool
+
+    /// Effective heading for heading-up camera rotation:
+    /// - Route Simulator: bearing along simulated route (`lastLiveLocation.course`)
+    /// - Real riding (`speed >= 1.5 m/s` & valid `course`): GPS `course` (immune to bike magnetic interference)
+    /// - Stationary / slow (`speed < 1.5 m/s`): phone compass (`CLHeading`)
+    private var effectiveHeading: Double? {
+        if nav.simulator.isActive {
+            if let c = nav.lastLiveLocation?.course, c >= 0 { return c }
+            return nil
+        }
+        if let loc = location.location, loc.speed >= 1.5, loc.course >= 0 {
+            return loc.course
+        }
+        return location.headingDeg
+    }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -199,6 +215,9 @@ struct MapScreen: View {
                     recenterToken: recenterToken,
                     userLocation: (nav.lastLiveLocation ?? location.location)?.coordinate,
                     liveLocation: nav.lastLiveLocation ?? location.location,
+                    effectiveHeading: effectiveHeading,
+                    isFollowingUser: isFollowingUser,
+                    onUserGesture: { isFollowingUser = false },
                     onPick: { coordinate in
                         searchFocused = false
                         nav.setDestination(coordinate, from: location.location)
@@ -242,6 +261,12 @@ struct MapScreen: View {
             }
         }
         .onChange(of: searchFocused) { keyboardUp = $0 }
+        .onChange(of: nav.watchNavigating) { active in
+            if active { isFollowingUser = true }
+        }
+        .onChange(of: nav.simulator.isActive) { active in
+            if active { isFollowingUser = true }
+        }
         .sheet(isPresented: $showWatchPreview) {
             if let watchRoute = nav.watchRoute {
                 WatchPreviewView(route: watchRoute)
@@ -252,11 +277,12 @@ struct MapScreen: View {
 
     private var locateButton: some View {
         Button {
+            isFollowingUser = true
             recenterToken += 1
         } label: {
-            Image(systemName: "location.fill")
+            Image(systemName: isFollowingUser ? "location.north.fill" : "location.fill")
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(.primary)
+                .foregroundStyle(isFollowingUser ? Theme.teal : Color.primary)
                 .frame(width: 48, height: 48)
                 .background(.regularMaterial, in: Circle())
                 .shadow(color: .black.opacity(0.2), radius: 10, y: 4)

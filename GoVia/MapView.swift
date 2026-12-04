@@ -1,5 +1,6 @@
 import CoreLocation
 import MapLibre
+import QuartzCore
 import SwiftUI
 
 /// Full-screen OpenStreetMap map (MapLibre + OpenFreeMap vector tiles, both free and open source).
@@ -18,6 +19,9 @@ struct MapView: UIViewRepresentable {
     var recenterToken: Int
     var userLocation: CLLocationCoordinate2D?
     var liveLocation: CLLocation? = nil
+    var effectiveHeading: Double? = nil
+    var isFollowingUser: Bool = false
+    var onUserGesture: () -> Void = {}
     var onPick: (CLLocationCoordinate2D) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -64,6 +68,15 @@ struct MapView: UIViewRepresentable {
         private var centeredOnUser = false
         private var lastArrowHeading: Double = 0
         private var lastTrimCoord: CLLocationCoordinate2D?
+        private var lastCameraAt: Date = .distantPast
+        private var lastCameraHeading: Double = -999
+        private var lastCameraCoord: CLLocationCoordinate2D?
+
+        private static func angleDiff(_ a: Double, _ b: Double) -> Double {
+            var d = abs(a - b).truncatingRemainder(dividingBy: 360)
+            if d > 180 { d = 360 - d }
+            return d
+        }
 
         /// Trims the travelled portion of `route` behind `pos`, returning `[snappedPoint] + remainingVertices`.
         /// Falls back to full `route` if `pos` is > 120 m off-route.
@@ -219,6 +232,14 @@ struct MapView: UIViewRepresentable {
             false
         }
 
+        func mapView(_ mapView: MLNMapView, regionWillChangeWith reason: MLNCameraChangeReason, animated: Bool) {
+            let userMask: MLNCameraChangeReason = [.gesturePan, .gesturePinch, .gestureRotate,
+                                                   .gestureZoomIn, .gestureZoomOut, .gestureOneFingerZoom, .gestureTilt]
+            if !reason.intersection(userMask).isEmpty && parent.isFollowingUser {
+                DispatchQueue.main.async { self.parent.onUserGesture() }
+            }
+        }
+
         func sync(_ map: MLNMapView) {
             // Destination pin.
             if let d = parent.destination {
@@ -236,20 +257,49 @@ struct MapView: UIViewRepresentable {
                 pin = nil
             }
 
-            if parent.recenterToken != shownRecenter {
+            let forceRecenter = parent.recenterToken != shownRecenter
+            if forceRecenter {
                 shownRecenter = parent.recenterToken
-                if let c = parent.userLocation {
-                    map.setCenter(c, zoomLevel: max(map.zoomLevel, 15), animated: true)
+                if let c = parent.liveLocation?.coordinate ?? parent.userLocation {
+                    let h = parent.effectiveHeading ?? map.camera.heading
+                    map.setCenter(c, zoomLevel: max(map.zoomLevel, 16), direction: h, animated: true)
+                    lastCameraAt = Date()
+                    lastCameraHeading = h
+                    lastCameraCoord = c
+                }
+            } else if parent.isFollowingUser, !needsFit,
+                      let loc = parent.liveLocation, CLLocationCoordinate2DIsValid(loc.coordinate) {
+                let now = Date()
+                let h = parent.effectiveHeading ?? map.camera.heading
+                let moved: Double = lastCameraCoord.map {
+                    CLLocation(latitude: $0.latitude, longitude: $0.longitude)
+                        .distance(from: CLLocation(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude))
+                } ?? 999
+                let hDiff = lastCameraHeading < 0 ? 999 : Self.angleDiff(h, lastCameraHeading)
+                if now.timeIntervalSince(lastCameraAt) >= 0.22 && (moved >= 2.0 || hDiff >= 3.0) {
+                    if let cam = map.camera.copy() as? MLNMapCamera {
+                        cam.centerCoordinate = loc.coordinate
+                        cam.heading = h
+                        map.setCamera(cam, withDuration: 0.25,
+                                      animationTimingFunction: CAMediaTimingFunction(name: .easeOut))
+                    }
+                    lastCameraAt = now
+                    lastCameraHeading = h
+                    lastCameraCoord = loc.coordinate
                 }
             }
 
             guard styleReady else { return }
 
-            // Navigation arrow puck synced to real GPS or RouteSimulator.
+            // Navigation arrow puck synced to real GPS, compass, or RouteSimulator.
             if let puckSource = map.style?.source(withIdentifier: "govia-puck") as? MLNShapeSource {
                 if let loc = parent.liveLocation, CLLocationCoordinate2DIsValid(loc.coordinate) {
                     if map.showsUserLocation { map.showsUserLocation = false }
-                    if loc.course >= 0 { lastArrowHeading = loc.course }
+                    if let eh = parent.effectiveHeading {
+                        lastArrowHeading = eh
+                    } else if loc.course >= 0 {
+                        lastArrowHeading = loc.course
+                    }
                     let feature = MLNPointFeature()
                     feature.coordinate = loc.coordinate
                     feature.attributes = ["h": lastArrowHeading]
