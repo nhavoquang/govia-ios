@@ -30,6 +30,18 @@ final class WatchSettings: ObservableObject {
         var label: String { self == .rectangle ? L("Mặt vuông", "Square face") : L("Mặt tròn", "Round face") }
     }
 
+    enum RoadDetail: Int, CaseIterable, Identifiable {
+        case light = 0, medium = 1, full = 2
+        var id: Int { rawValue }
+        var label: String {
+            switch self {
+            case .light: return L("Nhẹ (Fit 3/4)", "Light")
+            case .medium: return L("Vừa", "Medium")
+            case .full: return L("Đầy đủ (GT)", "Full")
+            }
+        }
+    }
+
     @Published var showClock: Bool { didSet { save() } }
     /// Centre of the time pill on each face shape, as fractions of the screen (dragged in Settings).
     /// The watch picks the one for its own shape.
@@ -41,6 +53,10 @@ final class WatchSettings: ObservableObject {
     @Published var keepScreenOn: Bool { didSet { save() } }
     @Published var zoom: Zoom { didSet { save() } }
     @Published var theme: MapTheme { didSet { save() } }
+    /// Performance / map detail controls offloaded to iPhone so Fit 3/4 stay fast and crash-free.
+    @Published var showStreetNames: Bool { didSet { save() } }
+    @Published var showSpeedLimit: Bool { didSet { save() } }
+    @Published var roadDetail: RoadDetail { didSet { save() } }
     /// Dual-Mode: 0 = Live Stream `vp` (default), 1 = Offline City Tiles + Auto-Fallback.
     @Published var mapMode: Int { didSet { save() } }
     /// Wrist Angle Offset in degrees [-60, +60] for comfortable riding angle.
@@ -67,6 +83,9 @@ final class WatchSettings: ObservableObject {
         keepScreenOn = defaults.object(forKey: "watch.keepScreenOn") as? Bool ?? true
         zoom = Zoom(rawValue: defaults.integer(forKey: "watch.zoom")) ?? .near
         theme = MapTheme(rawValue: defaults.string(forKey: "watch.theme") ?? "") ?? .dark
+        showStreetNames = defaults.object(forKey: "watch.sn") as? Bool ?? true
+        showSpeedLimit = defaults.object(forKey: "watch.sp") as? Bool ?? true
+        roadDetail = RoadDetail(rawValue: defaults.object(forKey: "watch.rd") as? Int ?? 0) ?? .light
         mapMode = defaults.integer(forKey: "watch.mapMode")
         wristOffsetDeg = max(-60, min(60, defaults.integer(forKey: "watch.wo")))
         needsSync = defaults.bool(forKey: "watch.needsSync")
@@ -81,6 +100,9 @@ final class WatchSettings: ObservableObject {
         defaults.set(keepScreenOn, forKey: "watch.keepScreenOn")
         defaults.set(zoom.rawValue, forKey: "watch.zoom")
         defaults.set(theme.rawValue, forKey: "watch.theme")
+        defaults.set(showStreetNames, forKey: "watch.sn")
+        defaults.set(showSpeedLimit, forKey: "watch.sp")
+        defaults.set(roadDetail.rawValue, forKey: "watch.rd")
         defaults.set(mapMode, forKey: "watch.mapMode")
         defaults.set(wristOffsetDeg, forKey: "watch.wo")
         needsSync = true

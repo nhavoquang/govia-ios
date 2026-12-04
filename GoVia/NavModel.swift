@@ -441,8 +441,8 @@ final class NavModel: ObservableObject {
             lockedHeading: lockedHeading,
             off: offState,
             anchor: offState == 1 ? currentAnchor : nil,
-            sl: sl,
-            nsl: nsl,
+            sl: watchSettings.showSpeedLimit ? sl : 0,
+            nsl: watchSettings.showSpeedLimit ? nsl : 0,
             mode: watchSettings.mapMode,
             traveledM: offState == 0 ? snappedTraveledM : nil,
             turnName: turnNameToSend
@@ -461,7 +461,9 @@ final class NavModel: ObservableObject {
                                                         center: location.coordinate, heading: heading,
                                                         routeId: routeId, radius: 320,
                                                         greyZ: greyChanged ? currentGreyZ : nil,
-                                                        nextTurnStreet: upcomingStreet.isEmpty ? nil : upcomingStreet) {
+                                                        nextTurnStreet: upcomingStreet.isEmpty ? nil : upcomingStreet,
+                                                        roadDetail: watchSettings.roadDetail.rawValue,
+                                                        includeLabels: watchSettings.showStreetNames) {
                     packets.append(vp)
                     lastViewportCenter = location
                     if greyChanged { sentGreyZ = currentGreyZ }

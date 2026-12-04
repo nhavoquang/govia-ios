@@ -854,7 +854,9 @@ enum WatchPacker {
     static func viewportMessage(features: MapFeatures, origin: CLLocationCoordinate2D,
                                 center: CLLocationCoordinate2D, heading: Double?, routeId: Int,
                                 radius: Double = 320, greyZ: String? = nil,
-                                nextTurnStreet: String? = nil) -> String? {
+                                nextTurnStreet: String? = nil,
+                                roadDetail: Int = 1,
+                                includeLabels: Bool = true) -> String? {
         var (cx, cy) = project(center, origin: origin)
         if let heading, heading >= 0 {
             let rad = heading * .pi / 180
@@ -870,10 +872,13 @@ enum WatchPacker {
         let minLat = center.latitude - latMargin, maxLat = center.latitude + latMargin
         let minLon = center.longitude - lonMargin, maxLon = center.longitude + lonMargin
 
+        let minRoadCls = roadDetail == 0 ? 2 : (roadDetail == 1 ? 1 : 0)
+        let maxRoadPts = roadDetail == 0 ? 60 : (roadDetail == 1 ? 120 : 200)
+
         // Single pass: clip nearby roads to the local box AND collect label candidates.
         var candidates: [(cls: Int, dist: Double, pts: [[Int]])] = []
         var lblCandidates: [(cls: Int, len: Double, name: String, a: (Double, Double), b: (Double, Double))] = []
-        for road in features.roads where road.points.count >= 2 {
+        for road in features.roads where road.points.count >= 2 && road.cls >= minRoadCls {
             var rMinLat = Double.greatestFiniteMagnitude, rMaxLat = -Double.greatestFiniteMagnitude
             var rMinLon = Double.greatestFiniteMagnitude, rMaxLon = -Double.greatestFiniteMagnitude
             for pt in road.points {
@@ -939,35 +944,41 @@ enum WatchPacker {
         }
         candidates.sort { $0.dist < $1.dist }
 
-        // Clip water polygons to the same window (coarse budget so `vp` stays a single <900B packet).
-        let boxCorners = [(minX, minY), (maxX, maxY)]
-        let clippedWater = water(features.water, origin: origin, around: boxCorners, margin: 0, maxPoints: 70)
+        // Clip water polygons only at Full detail (roadDetail == 2) to keep Fit 3/4 ultra-light.
         var waterZ = ""
-        if let firstWater = encodeWater(clippedWater, routeId: routeId).first,
-           let zRange = firstWater.range(of: "\"z\":\""),
-           let endQuote = firstWater[zRange.upperBound...].firstIndex(of: "\"") {
-            let candidateZ = String(firstWater[zRange.upperBound..<endQuote])
-            if candidateZ.count <= 220 { waterZ = candidateZ }
+        if roadDetail >= 2 {
+            let boxCorners = [(minX, minY), (maxX, maxY)]
+            let clippedWater = water(features.water, origin: origin, around: boxCorners, margin: 0, maxPoints: 70)
+            if let firstWater = encodeWater(clippedWater, routeId: routeId).first,
+               let zRange = firstWater.range(of: "\"z\":\""),
+               let endQuote = firstWater[zRange.upperBound...].firstIndex(of: "\"") {
+                let candidateZ = String(firstWater[zRange.upperBound..<endQuote])
+                if candidateZ.count <= 220 { waterZ = candidateZ }
+            }
         }
 
-        // Select up to 3 deduplicated main street labels from the single-pass candidates.
+        // Select up to 2 deduplicated main street labels when enabled (or send [] to clear when disabled).
         var lblItems: [String] = []
-        var seenNames = Set<String>()
-        for item in lblCandidates.sorted(by: { $0.cls != $1.cls ? $0.cls > $1.cls : $0.len > $1.len }) {
-            guard lblItems.count < 3 else { break }
-            guard seenNames.insert(item.name).inserted else { continue }
-            let x1 = Int(item.a.0.rounded()), y1 = Int(item.a.1.rounded())
-            let x2 = Int(item.b.0.rounded()), y2 = Int(item.b.1.rounded())
-            lblItems.append("[\(x1),\(y1),\(x2),\(y2),\(json(item.name))]")
+        if includeLabels {
+            var seenNames = Set<String>()
+            for item in lblCandidates.sorted(by: { $0.cls != $1.cls ? $0.cls > $1.cls : $0.len > $1.len }) {
+                guard lblItems.count < 2 else { break }
+                guard seenNames.insert(item.name).inserted else { continue }
+                let x1 = Int(item.a.0.rounded()), y1 = Int(item.a.1.rounded())
+                let x2 = Int(item.b.0.rounded()), y2 = Int(item.b.1.rounded())
+                lblItems.append("[\(x1),\(y1),\(x2),\(y2),\(json(item.name))]")
+            }
         }
-        let lblExtra = lblItems.isEmpty ? "" : ",\"lbl\":[\(lblItems.joined(separator: ","))]"
+        let lblExtra = includeLabels
+            ? (lblItems.isEmpty ? "" : ",\"lbl\":[\(lblItems.joined(separator: ","))]")
+            : ",\"lbl\":[]"
 
         let greyExtra = greyZ.map { ",\"g\":\"\($0)\"" } ?? ""
         let roadCharBudget = max(0, maxMessageBytes - 64 - waterZ.count - greyExtra.count - lblExtra.count)
         var roadZ = ""
         var prev = (0, 0)
         var usedPoints = 0
-        for item in candidates where usedPoints < 200 {
+        for item in candidates where usedPoints < maxRoadPts {
             var piece = encodeInt(item.cls) + encodeInt(item.pts.count)
             var p = prev
             for pt in item.pts {

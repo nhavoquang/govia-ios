@@ -276,6 +276,32 @@ struct WatchSettingsSection: View {
                 .pickerStyle(.segmented)
                 .frame(width: 160)
             }
+            HStack(spacing: 12) {
+                IconTile(symbol: "road.lanes", color: .blue)
+                Text(L("Chi tiết đường", "Road detail"))
+                Spacer()
+                Picker(L("Chi tiết đường", "Road detail"), selection: $settings.roadDetail) {
+                    ForEach(WatchSettings.RoadDetail.allCases) { Text($0.label).tag($0) }
+                }
+                .labelsHidden()
+                .pickerStyle(.menu)
+            }
+            Toggle(isOn: $settings.showStreetNames) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "signpost.right.fill", color: .teal)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("Tên đường trên bản đồ", "Street names on map"))
+                        Text(L("Tắt để nhẹ RAM hơn trên Fit 3/4", "Turn off for lower RAM on Fit 3/4"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            Toggle(isOn: $settings.showSpeedLimit) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "speedometer", color: .red)
+                    Text(L("Biển giới hạn tốc độ", "Speed limit sign"))
+                }
+            }
             Toggle(isOn: $settings.showClock) {
                 HStack(spacing: 12) {
                     IconTile(symbol: "clock")
