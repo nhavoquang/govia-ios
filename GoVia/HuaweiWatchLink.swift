@@ -393,6 +393,10 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                 }
             }
             if index == coreCount - 1 { report.routeDelivered = true }
+            // Brief 40 ms pacing so LiteOS-M's single-threaded JerryScript loop can parse & GC each BLE packet cleanly.
+            if index + 1 < messages.count {
+                try? await Task.sleep(nanoseconds: 40_000_000)
+            }
         }
         if coreCount == 0 || coreCount > messages.count { report.routeDelivered = report.sent == messages.count }
         statusText = report.extrasFailed == 0

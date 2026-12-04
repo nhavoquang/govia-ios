@@ -510,29 +510,28 @@ enum WatchPacker {
     }
 
     /// Ultra-compact initial BLE payload for real LiteOS watches (64 KB JS heap):
-    /// sends `start` + `turns` + `route` + `end` + only ~220 road points & ~80 water points
-    /// (prioritizing the starting neighborhood + major arteries), omitting unused `names`/`green`/`spd`/`places`.
-    /// Total transfer is typically 5-8 packets (~2-4 KB, < 1.5 s over BLE) and never OOMs long routes;
-    /// full surrounding streets stream continuously via `viewportMessage` (`vp`) as the rider moves.
-    static func slimMessages(for route: WatchRoute, routeId: Int) -> [String] {
+    /// respects `roadDetail` (0 = Light: <= 45 main road pts, 0 water; 1 = Medium: <= 90 pts, 0 water;
+    /// 2 = Full: <= 160 pts, <= 50 water pts) and caps route at <= 120 vertices so transfer is 4-6 tiny packets
+    /// (~1.2-1.8 KB) and never OOMs or triggers Watchdog kills during route handoff.
+    static func slimMessages(for route: WatchRoute, routeId: Int, roadDetail: Int = 0) -> [String] {
         var slim = route
         slim.names = []
         slim.green = []
         slim.speeds = []
         slim.places = []
 
-        // Cap route polyline at ~180 vertices on long trips (10-100 km), remapping turn indices
-        // monotonically so turn alerts remain exact while keeping watch RAM tiny.
-        if slim.route.count > 180 {
+        // Cap route polyline at ~120 vertices so watch JSON + JS heap stays tiny even during mid-ride reroutes.
+        let maxRoutePts = 120
+        if slim.route.count > maxRoutePts {
             let pts = slim.route.map { (Double($0[0]), Double($0[1])) }
             var tol = 10.0
             var keep = simplifyIndices(pts, tolerance: tol)
-            while keep.count > 180 && tol < 300 {
+            while keep.count > maxRoutePts && tol < 350 {
                 tol *= 1.6
                 keep = simplifyIndices(pts, tolerance: tol)
             }
-            if keep.count > 180 {
-                keep = (0..<180).map { keep[$0 * (keep.count - 1) / 179] }
+            if keep.count > maxRoutePts {
+                keep = (0..<maxRoutePts).map { keep[$0 * (keep.count - 1) / (maxRoutePts - 1)] }
             }
             // Ensure every turn vertex index is preserved or snapped forward monotonically.
             var searchFrom = 0
@@ -558,11 +557,12 @@ enum WatchPacker {
             slim.route = keep.map { slim.route[$0] }
         }
 
-        // Keep roads near the start first (so the initial nav frame has rich streets immediately),
-        // then major arteries for the preview overview, capped at 220 total points (~1-2 packets).
+        // Respect roadDetail on initial route payload (no water polygons in Light/Medium to avoid heavy fillStrips).
+        let minCls = roadDetail == 0 ? 2 : (roadDetail == 1 ? 1 : 0)
+        var roadBudget = roadDetail == 0 ? 45 : (roadDetail == 1 ? 90 : 160)
         let startPt = route.route.first ?? [0, 0]
         let sx = Double(startPt[0]), sy = Double(startPt[1])
-        let rankedRoads = route.roads.sorted { a, b in
+        let rankedRoads = route.roads.filter { $0.cls >= minCls }.sorted { a, b in
             func score(_ r: WatchRoute.Road) -> Double {
                 var d = Double.greatestFiniteMagnitude
                 for p in r.points { d = min(d, hypot(Double(p[0]) - sx, Double(p[1]) - sy)) }
@@ -572,7 +572,6 @@ enum WatchPacker {
             return score(a) < score(b)
         }
         var keptRoads: [WatchRoute.Road] = []
-        var roadBudget = 220
         for r in rankedRoads where r.points.count >= 2 && r.points.count <= roadBudget {
             roadBudget -= r.points.count
             keptRoads.append(r)
@@ -580,10 +579,12 @@ enum WatchPacker {
         slim.roads = keptRoads
 
         var keptWater: [[[Int]]] = []
-        var waterBudget = 80
-        for w in route.water where w.count >= 3 && w.count <= waterBudget {
-            waterBudget -= w.count
-            keptWater.append(w)
+        if roadDetail >= 2 {
+            var waterBudget = 50
+            for w in route.water where w.count >= 3 && w.count <= waterBudget {
+                waterBudget -= w.count
+                keptWater.append(w)
+            }
         }
         slim.water = keptWater
         return messages(for: slim, routeId: routeId)

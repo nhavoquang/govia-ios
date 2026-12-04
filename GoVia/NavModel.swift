@@ -751,7 +751,7 @@ final class NavModel: ObservableObject {
         // Settings go first so the watch applies the theme and zoom before drawing the route;
         // slimMessages sends a tiny initial payload (~5-8 packets, <1.5 s) so long routes never OOM
         // the watch, and {"t":"done"} triggers immediate start while live `pos`+`vp` stream ahead.
-        let messages = [watchSettings.message] + WatchPacker.slimMessages(for: watchRoute, routeId: routeId) + ["{\"t\":\"done\",\"id\":\(routeId)}"]
+        let messages = [watchSettings.message] + WatchPacker.slimMessages(for: watchRoute, routeId: routeId, roadDetail: watchSettings.roadDetail.rawValue) + ["{\"t\":\"done\",\"id\":\(routeId)}"]
         let bytes = messages.reduce(0) { $0 + $1.utf8.count }
         func count(_ kind: String) -> Int { messages.filter { $0.hasPrefix("{\"t\":\"" + kind + "\"") }.count }
         watchLink.diag("packets total \(messages.count) roads \(count("roads")) water \(count("water")) names \(count("names"))")
@@ -769,8 +769,13 @@ final class NavModel: ObservableObject {
                         lastViewportCenter = nil
                         keepAlive.start(expectedSeconds: route?.duration ?? 3600)
                         startLiveBeacon()
-                        if let loc = lastLiveLocation ?? keepAlive.lastLocation {
-                            streamWatchLocation(loc, force: true)
+                        // Give the watch 600 ms to finish saveRoute -> router.replace('nav') before firing live pos/vp.
+                        Task { [weak self] in
+                            try? await Task.sleep(nanoseconds: 600_000_000)
+                            guard let self, self.activeWatchRouteId == routeId else { return }
+                            if let loc = self.lastLiveLocation ?? self.keepAlive.lastLocation {
+                                self.streamWatchLocation(loc, force: true)
+                            }
                         }
                     }
                     let missing = report.extrasFailed == 0 ? "" : L(" (thiếu \(report.extrasFailed) gói chi tiết bản đồ)", " (\(report.extrasFailed) map detail packets missing)")
