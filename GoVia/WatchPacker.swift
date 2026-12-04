@@ -890,28 +890,32 @@ enum WatchPacker {
             guard rMaxLat >= minLat && rMinLat <= maxLat && rMaxLon >= minLon && rMinLon <= maxLon else { continue }
 
             let projected = road.points.map { project($0, origin: origin) }
-            if let raw = road.name, !raw.isEmpty {
-                var firstIn: (Double, Double)?
-                var lastIn: (Double, Double)?
-                var minDistToCenter = Double.greatestFiniteMagnitude
-                for p in projected {
-                    if p.0 >= minX && p.0 <= maxX && p.1 >= minY && p.1 <= maxY {
-                        if firstIn == nil { firstIn = p }
-                        lastIn = p
-                        let dc = hypot(p.0 - cx, p.1 - cy)
-                        if dc < minDistToCenter { minDistToCenter = dc }
+            if includeLabels, let raw = road.name, !raw.isEmpty {
+                // Pick the actual straight polyline segment (p0 -> p1) inside the viewport closest to the rider
+                // so the label midpoint sits 100% on the road centerline (never cutting across a curve).
+                var bestSeg: (a: (Double, Double), b: (Double, Double), len: Double, dist: Double)?
+                for i in 0..<(projected.count - 1) {
+                    let p0 = projected[i], p1 = projected[i + 1]
+                    let mx = (p0.0 + p1.0) * 0.5, my = (p0.1 + p1.1) * 0.5
+                    guard mx >= minX && mx <= maxX && my >= minY && my <= maxY else { continue }
+                    let segLen = hypot(p1.0 - p0.0, p1.1 - p0.1)
+                    guard segLen >= 16.0 else { continue }
+                    let dc = hypot(mx - cx, my - cy)
+                    if let cur = bestSeg {
+                        if dc < cur.dist - 15 || (abs(dc - cur.dist) <= 15 && segLen > cur.len) {
+                            bestSeg = (p0, p1, segLen, dc)
+                        }
+                    } else {
+                        bestSeg = (p0, p1, segLen, dc)
                     }
                 }
-                if let a = firstIn, let b = lastIn {
-                    let chordLen = hypot(b.0 - a.0, b.1 - a.1)
-                    if chordLen >= 22.0 {
-                        let clean = Self.asciiStreetLabel(raw)
-                        if !clean.isEmpty {
-                            let isTurnRoad = nextTurnStreet.map { !$0.isEmpty && raw.localizedCaseInsensitiveContains($0) } ?? false
-                            let isCurrentRoad = minDistToCenter <= 35.0
-                            let prio = (isCurrentRoad ? 20 : 0) + (isTurnRoad ? 10 : 0) + road.cls
-                            lblCandidates.append((prio, chordLen, clean, a, b))
-                        }
+                if let seg = bestSeg {
+                    let clean = Self.asciiStreetLabel(raw)
+                    if !clean.isEmpty {
+                        let isTurnRoad = nextTurnStreet.map { !$0.isEmpty && raw.localizedCaseInsensitiveContains($0) } ?? false
+                        let isCurrentRoad = seg.dist <= 40.0
+                        let prio = (isCurrentRoad ? 20 : 0) + (isTurnRoad ? 10 : 0) + road.cls
+                        lblCandidates.append((prio, seg.len, clean, seg.a, seg.b))
                     }
                 }
             }

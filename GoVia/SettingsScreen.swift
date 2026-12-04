@@ -285,29 +285,33 @@ struct WatchSettingsSection: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
+                .onChange(of: settings.roadDetail) { _ in nav.syncWatchSettingsNow() }
             }
             Toggle(isOn: $settings.showStreetNames) {
                 HStack(spacing: 12) {
                     IconTile(symbol: "signpost.right.fill", color: .teal)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L("Tên đường trên bản đồ", "Street names on map"))
-                        Text(L("Tắt để nhẹ RAM hơn trên Fit 3/4", "Turn off for lower RAM on Fit 3/4"))
+                        Text(L("Mặc định tắt để nhẹ RAM trên Fit 3/4", "Off by default for lower RAM on Fit 3/4"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
+            .onChange(of: settings.showStreetNames) { _ in nav.syncWatchSettingsNow() }
             Toggle(isOn: $settings.showSpeedLimit) {
                 HStack(spacing: 12) {
                     IconTile(symbol: "speedometer", color: .red)
                     Text(L("Biển giới hạn tốc độ", "Speed limit sign"))
                 }
             }
+            .onChange(of: settings.showSpeedLimit) { _ in nav.syncWatchSettingsNow() }
             Toggle(isOn: $settings.showClock) {
                 HStack(spacing: 12) {
                     IconTile(symbol: "clock")
                     Text(L("Hiện giờ khi chỉ đường", "Show the time while navigating"))
                 }
             }
+            .onChange(of: settings.showClock) { _ in nav.syncWatchSettingsNow() }
             if settings.showClock {
                 ClockPositionPicker(settings: settings)
             }

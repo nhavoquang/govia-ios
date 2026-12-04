@@ -34,7 +34,9 @@ struct WristAnglePicker: View {
                 let size = geo.size
                 let center = CGPoint(x: size.width / 2, y: size.height / 2)
                 let radius = min(size.width, size.height) * 0.42
-                let rad = Double(settings.wristOffsetDeg) * .pi / 180
+                // Watch rotates road/arrow counter-clockwise for positive `wo` (+30° = left tilt).
+                let visualDeg = Double(-settings.wristOffsetDeg)
+                let rad = visualDeg * .pi / 180
                 let handle = CGPoint(
                     x: center.x + CGFloat(sin(rad)) * radius,
                     y: center.y - CGFloat(cos(rad)) * radius
@@ -63,20 +65,20 @@ struct WristAnglePicker: View {
                     }
                     .stroke(Color.white.opacity(0.45), lineWidth: 2)
 
-                    // Simulated road line rotated by wristOffsetDeg
+                    // Simulated road line matching exact watch rotation
                     Path { p in
                         p.move(to: CGPoint(x: center.x, y: center.y + radius * 0.65))
                         p.addLine(to: CGPoint(x: center.x, y: center.y - radius * 0.72))
                     }
                     .stroke(Theme.teal, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-                    .rotationEffect(.degrees(Double(settings.wristOffsetDeg)))
+                    .rotationEffect(.degrees(visualDeg))
 
                     // Direction arrow at center
                     Image(systemName: "location.north.fill")
                         .font(.system(size: 28, weight: .bold))
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.5), radius: 4)
-                        .rotationEffect(.degrees(Double(settings.wristOffsetDeg)))
+                        .rotationEffect(.degrees(visualDeg))
 
                     // Draggable knob on arc
                     Circle()
@@ -93,7 +95,7 @@ struct WristAnglePicker: View {
                             let dx = value.location.x - center.x
                             let dy = center.y - value.location.y
                             let deg = Int((atan2(dx, dy) * 180 / .pi).rounded())
-                            let clamped = max(-60, min(60, deg))
+                            let clamped = max(-60, min(60, -deg))
                             if clamped != settings.wristOffsetDeg {
                                 settings.wristOffsetDeg = clamped
                                 if (clamped == 0 || clamped == 30 || clamped == -30) && lastSnap != clamped {
@@ -110,9 +112,9 @@ struct WristAnglePicker: View {
             .frame(width: 170, height: 196)
 
             HStack(spacing: 8) {
-                presetButton(-30, label: L("-30° (Phải)", "-30° (Right)"))
-                presetButton(0, label: L("0° (Đặt lại)", "0° (Reset)"))
                 presetButton(30, label: L("+30° (Trái)", "+30° (Left)"))
+                presetButton(0, label: L("0° (Đặt lại)", "0° (Reset)"))
+                presetButton(-30, label: L("-30° (Phải)", "-30° (Right)"))
             }
         }
         .padding(.vertical, 6)

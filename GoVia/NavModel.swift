@@ -530,8 +530,10 @@ final class NavModel: ObservableObject {
         isRouting = true
         pendingSend = false
         errorText = nil
-        if !isReroute { sendStatus = nil }   // keep "the watch is off route, finding a new route..."
-        watchRoute = nil
+        if !isReroute {
+            sendStatus = nil   // keep "the watch is off route, finding a new route..."
+            watchRoute = nil   // on reroute, keep old watchRoute alive until the new one is ready
+        }
 
         routeTask = Task {
             do {
@@ -557,6 +559,9 @@ final class NavModel: ObservableObject {
                 isRouting = false
                 errorText = error.localizedDescription
                 if isReroute {
+                    // Revert from "searching" (2) back to "off-route way-back" (1) so watch never gets stuck.
+                    if offState == 2 { offState = 1 }
+                    pendingRerouteClassification = false
                     sendStatus = L("Chưa tìm được đường mới (\(error.localizedDescription)). Đồng hồ vẫn chỉ đường quay lại tuyến cũ và sẽ hỏi lại.",
                                    "No new route yet (\(error.localizedDescription)). The watch keeps guiding you back to the route and will ask again.")
                 }
@@ -633,8 +638,8 @@ final class NavModel: ObservableObject {
         watchRoute = pack(MapFeatures())
         let features: MapFeatures
         if isReroute {
-            // The rider is waiting off route: give map tiles a few seconds, else reuse the last map.
-            features = await featuresQuickly(along: result.coordinates, seconds: 5) ?? lastFeatures
+            // The rider is waiting off route: cap tile wait to 1.8 s so the new route reaches the watch fast.
+            features = await featuresQuickly(along: result.coordinates, seconds: 1.8) ?? lastFeatures
         } else {
             do {
                 features = try await roadsService.features(along: result.coordinates)
@@ -713,13 +718,17 @@ final class NavModel: ObservableObject {
         }
     }
 
-    /// Immediately pushes the latest watch settings (`{"t":"cfg",...,"wo":...}`) when connected.
+    /// Immediately pushes the latest watch settings (`{"t":"cfg",...,"wo":...}`) and refreshes live `pos`/`vp`.
     func syncWatchSettingsNow() {
         guard watchLink.canUse, !isSending else { return }
         let msg = watchSettings.message
         Task {
             if await watchLink.sendLive([msg]) {
                 watchSettings.markSynced()
+            }
+            if activeWatchRouteId != nil, let loc = lastLiveLocation ?? keepAlive.lastLocation {
+                lastViewportCenter = nil
+                streamWatchLocation(loc, force: true)
             }
         }
     }

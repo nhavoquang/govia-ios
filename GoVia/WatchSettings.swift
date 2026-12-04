@@ -74,7 +74,7 @@ final class WatchSettings: ObservableObject {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        showClock = defaults.object(forKey: "watch.showClock") as? Bool ?? true
+        showClock = defaults.object(forKey: "watch.showClock") as? Bool ?? false
         clockRect = Self.point(defaults.array(forKey: "watch.clockRect")) ?? ClockZone.defaultPoint(.rectangle)
         clockRound = Self.point(defaults.array(forKey: "watch.clockRound")) ?? ClockZone.defaultPoint(.round)
         faceShape = FaceShape(rawValue: defaults.string(forKey: "watch.faceShape") ?? "") ?? .rectangle
@@ -83,8 +83,8 @@ final class WatchSettings: ObservableObject {
         keepScreenOn = defaults.object(forKey: "watch.keepScreenOn") as? Bool ?? true
         zoom = Zoom(rawValue: defaults.integer(forKey: "watch.zoom")) ?? .near
         theme = MapTheme(rawValue: defaults.string(forKey: "watch.theme") ?? "") ?? .dark
-        showStreetNames = defaults.object(forKey: "watch.sn") as? Bool ?? true
-        showSpeedLimit = defaults.object(forKey: "watch.sp") as? Bool ?? true
+        showStreetNames = defaults.object(forKey: "watch.sn") as? Bool ?? false
+        showSpeedLimit = defaults.object(forKey: "watch.sp") as? Bool ?? false
         roadDetail = RoadDetail(rawValue: defaults.object(forKey: "watch.rd") as? Int ?? 0) ?? .light
         mapMode = defaults.integer(forKey: "watch.mapMode")
         wristOffsetDeg = max(-60, min(60, defaults.integer(forKey: "watch.wo")))
