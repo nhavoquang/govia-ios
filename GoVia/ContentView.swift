@@ -335,7 +335,8 @@ struct MapScreen: View {
                         }
                     } label: {
                         PlaceRow(symbol: "mappin.and.ellipse", color: .secondary,
-                                 title: suggestion.title, detail: suggestion.subtitle)
+                                 title: suggestion.title, detail: suggestion.subtitle,
+                                 distanceText: suggestion.coordinate.flatMap { distanceBadge(to: $0) })
                     }
                     .buttonStyle(.plain)
                     Divider().padding(.leading, 60)

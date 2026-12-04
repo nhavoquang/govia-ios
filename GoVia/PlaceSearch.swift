@@ -62,9 +62,9 @@ struct PlaceSearch {
         }
     }
 
-    /// Builds a detailed, non-redundant address subtitle from an `MKPlacemark`
+    /// Builds a detailed, non-redundant address subtitle from any `CLPlacemark` / `MKPlacemark`
     /// ordered from street number -> street -> ward -> district -> city.
-    static func formatAddress(from placemark: MKPlacemark, excluding title: String = "") -> String {
+    static func formatAddress(from placemark: CLPlacemark, excluding title: String = "") -> String {
         let street = [placemark.subThoroughfare, placemark.thoroughfare]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
@@ -86,7 +86,13 @@ struct PlaceSearch {
             out.append(part)
         }
         if !out.isEmpty { return out.joined(separator: ", ") }
-        return placemark.title ?? ""
+        if let mk = placemark as? MKPlacemark, let t = mk.title, !t.isEmpty, t.lowercased() != normTitle {
+            return t
+        }
+        if let n = placemark.name, !n.isEmpty, n.lowercased() != normTitle {
+            return n
+        }
+        return ""
     }
 
     /// Apple Maps place search (built into iOS, free, no key).
