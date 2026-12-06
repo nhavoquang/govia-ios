@@ -11,16 +11,18 @@ final class ValhallaRouter: @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.nhavo.govia.valhalla", qos: .userInitiated)
     private let lock = NSLock()
     private var engine: Valhalla?
+    private var loadedTarPath: String?
 
-    /// True when the offline Vietnam tile archive is present on disk and offline routing is enabled.
+    /// True when at least one offline Vietnam region is downloaded and offline routing is enabled.
     var isAvailable: Bool {
-        OfflineMapManager.isOfflinePreferred && OfflineMapManager.isInstalledOnDisk
+        OfflineMapManager.isOfflinePreferred && OfflineMapManager.hasAnyInstalledRegion
     }
 
     func close() {
         lock.lock()
         let old = engine
         engine = nil
+        loadedTarPath = nil
         lock.unlock()
         old?.close()
     }
@@ -33,8 +35,11 @@ final class ValhallaRouter: @unchecked Sendable {
     func routes(from start: CLLocationCoordinate2D,
                 to end: CLLocationCoordinate2D,
                 mode: TravelMode) async throws -> [RouteResult] {
+        guard let tarURL = OfflineMapManager.tarURLCovering(start: start, end: end) else {
+            throw RoutingError.noRoute
+        }
         let req = Self.buildRequestJSON(from: start, to: end, via: [], mode: mode, heading: nil, alternates: 2)
-        let raw = try await runRaw(req)
+        let raw = try await runRaw(req, tarURL: tarURL)
         return try Self.parseAll(raw)
     }
 
@@ -43,14 +48,17 @@ final class ValhallaRouter: @unchecked Sendable {
                to end: CLLocationCoordinate2D,
                mode: TravelMode,
                heading: Double? = nil) async throws -> RouteResult {
+        guard let tarURL = OfflineMapManager.tarURLCovering(start: start, end: end) else {
+            throw RoutingError.noRoute
+        }
         if let heading, heading.isFinite {
             let headedReq = Self.buildRequestJSON(from: start, to: end, via: [], mode: mode, heading: heading, alternates: 0)
-            if let raw = try? await runRaw(headedReq), let first = (try? Self.parseAll(raw))?.first {
+            if let raw = try? await runRaw(headedReq, tarURL: tarURL), let first = (try? Self.parseAll(raw))?.first {
                 return first
             }
         }
         let req = Self.buildRequestJSON(from: start, to: end, via: [], mode: mode, heading: nil, alternates: 0)
-        let raw = try await runRaw(req)
+        let raw = try await runRaw(req, tarURL: tarURL)
         guard let first = try Self.parseAll(raw).first else { throw RoutingError.noRoute }
         return first
     }
@@ -60,17 +68,20 @@ final class ValhallaRouter: @unchecked Sendable {
                to end: CLLocationCoordinate2D,
                via vias: [(CLLocationCoordinate2D, Double)],
                mode: TravelMode) async throws -> RouteResult {
+        guard let tarURL = OfflineMapManager.tarURLCovering(start: start, end: end) else {
+            throw RoutingError.noRoute
+        }
         let req = Self.buildRequestJSON(from: start, to: end, via: vias, mode: mode, heading: nil, alternates: 0)
-        let raw = try await runRaw(req)
+        let raw = try await runRaw(req, tarURL: tarURL)
         guard let first = try Self.parseAll(raw).first else { throw RoutingError.noRoute }
         return first
     }
 
-    private func runRaw(_ requestJSON: String) async throws -> String {
+    private func runRaw(_ requestJSON: String, tarURL: URL) async throws -> String {
         try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 do {
-                    let v = try self.ensureEngine()
+                    let v = try self.ensureEngine(for: tarURL)
                     let response = try v.route(rawRequest: requestJSON)
                     continuation.resume(returning: response)
                 } catch {
@@ -80,28 +91,33 @@ final class ValhallaRouter: @unchecked Sendable {
         }
     }
 
-    private func ensureEngine() throws -> Valhalla {
+    private func ensureEngine(for tarURL: URL) throws -> Valhalla {
+        let path = tarURL.path
         lock.lock()
-        if let existing = engine {
+        if let existing = engine, loadedTarPath == path {
             lock.unlock()
             return existing
         }
+        let old = engine
+        engine = nil
+        loadedTarPath = nil
         lock.unlock()
+        old?.close()
 
-        let tarURL = OfflineMapManager.tarURL
-        guard FileManager.default.fileExists(atPath: tarURL.path) else {
+        guard FileManager.default.fileExists(atPath: path) else {
             throw RoutingError.noRoute
         }
         let config = try ValhallaConfig(tileExtractTar: tarURL)
         let created = try Valhalla(config)
 
         lock.lock()
-        if let existing = engine {
+        if let existing = engine, loadedTarPath == path {
             lock.unlock()
             created.close()
             return existing
         }
         engine = created
+        loadedTarPath = path
         lock.unlock()
         return created
     }

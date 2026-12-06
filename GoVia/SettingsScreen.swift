@@ -377,7 +377,7 @@ struct WatchSettingsSection: View {
     }
 }
 
-/// Offline Vietnam Valhalla routing package manager (download, update, delete, prefer-offline toggle).
+/// Offline Vietnam regional map manager (North, Central & Highlands, South).
 private struct OfflineMapSection: View {
     @ObservedObject var manager: OfflineMapManager
 
@@ -394,110 +394,134 @@ private struct OfflineMapSection: View {
                 }
             }
 
-            switch manager.state {
-            case .notInstalled:
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("Bản đồ Việt Nam", "Vietnam map"))
-                            .font(.subheadline)
-                        if let m = manager.availableManifest {
-                            Text(L("Cập nhật \(m.version) · \(OfflineMapManager.formatBytes(m.sizeBytes))",
-                                   "Updated \(m.version) · \(OfflineMapManager.formatBytes(m.sizeBytes))"))
-                                .font(.caption).foregroundStyle(.secondary)
-                        } else {
-                            Text(L("Tải 1 lần duy nhất để dùng khi không có mạng", "Download once for offline use anywhere in Vietnam"))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer()
-                    Button(L("Tải về", "Download")) {
-                        manager.startDownload()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.teal)
-                }
-
-            case .checking:
-                HStack(spacing: 10) {
-                    ProgressView()
-                    Text(L("Đang kiểm tra dữ liệu bản đồ…", "Checking map data…"))
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
-
-            case .downloading(let progress, let written, let total):
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                        Text(L("Đang tải bản đồ Việt Nam… \(Int((progress * 100).rounded()))%",
-                               "Downloading Vietnam map… \(Int((progress * 100).rounded()))%"))
-                            .font(.subheadline.weight(.medium))
-                        Spacer()
-                        Button(L("Hủy", "Cancel"), role: .cancel) {
-                            manager.cancelDownload()
-                        }
-                        .font(.subheadline)
-                    }
-                    ProgressView(value: progress)
-                        .tint(Theme.teal)
-                    Text("\(OfflineMapManager.formatBytes(written)) / \(total > 0 ? OfflineMapManager.formatBytes(total) : "…")")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                .padding(.vertical, 4)
-
-            case .installed(let version, let sizeBytes):
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L("Đã tải bản đồ Việt Nam", "Vietnam map downloaded"))
-                                .font(.subheadline.weight(.medium))
-                            Text(L("Phiên bản \(version) · \(OfflineMapManager.formatBytes(sizeBytes))",
-                                   "Version \(version) · \(OfflineMapManager.formatBytes(sizeBytes))"))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                    }
-                    HStack(spacing: 14) {
-                        if manager.hasUpdate {
-                            Button(L("Cập nhật mới", "Update now")) {
-                                manager.startDownload()
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(Theme.teal)
-                        } else {
-                            Button(L("Kiểm tra cập nhật", "Check updates")) {
-                                Task { await manager.checkForUpdates() }
-                            }
-                            .buttonStyle(.bordered)
-                        }
-                        Spacer()
-                        Button(L("Xóa", "Delete"), role: .destructive) {
-                            manager.deleteOfflineMap()
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                    .font(.subheadline)
-                }
-                .padding(.vertical, 4)
-
-            case .failed(let message):
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(message)
-                        .font(.caption).foregroundStyle(.red)
-                    Button(L("Thử lại", "Retry")) {
-                        manager.startDownload()
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(Theme.teal)
-                }
-                .padding(.vertical, 4)
+            ForEach(OfflineMapManager.RegionID.allCases) { region in
+                regionRow(region)
             }
         } header: {
-            Text(L("Bản đồ ngoại tuyến", "Offline map"))
+            Text(L("Bản đồ ngoại tuyến (3 miền)", "Offline maps (by region)"))
         } footer: {
-            Text(L("Khi đã tải về máy, GoVia tự tìm đường ngay trên iPhone mà không cần mạng 4G và hỗ trợ lộ trình riêng cho xe máy. Nếu chưa tải, ứng dụng sẽ tìm đường trực tuyến như bình thường.",
-                   "Once downloaded, GoVia calculates routes directly on your iPhone with no mobile data required and dedicated motorbike routing. Otherwise it uses online routing automatically."))
+            Text(L("Chỉ cần tải khu vực bạn thường di chuyển để tiết kiệm bộ nhớ. Nếu đi qua vùng chưa tải, ứng dụng sẽ tự động tìm đường trực tuyến.",
+                   "Download only the regions you travel in to save storage. Routes outside downloaded regions automatically use online routing."))
         }
         .tint(Theme.teal)
+        .task {
+            if manager.remoteManifest == nil {
+                await manager.fetchCatalog()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func regionRow(_ region: OfflineMapManager.RegionID) -> some View {
+        let st = manager.state(for: region)
+        let info = manager.info(for: region)
+        let subtitle = info?.subtitle ?? region.defaultSubtitle
+
+        switch st {
+        case .notInstalled:
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(region.displayName)
+                        .font(.subheadline.weight(.semibold))
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    if let info {
+                        Text(OfflineMapManager.formatBytes(info.sizeBytes))
+                            .font(.caption2)
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                Spacer(minLength: 6)
+                Button(L("Tải về", "Download")) {
+                    manager.startDownload(region: region)
+                }
+                .font(.subheadline.weight(.semibold))
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.teal)
+            }
+            .padding(.vertical, 2)
+
+        case .checking:
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(region.displayName).font(.subheadline.weight(.semibold))
+                    Text(L("Đang chuẩn bị tải…", "Preparing download…"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                ProgressView()
+            }
+            .padding(.vertical, 2)
+
+        case .downloading(let progress, let written, let total):
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("\(region.displayName) · \(Int((progress * 100).rounded()))%")
+                        .font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Button(L("Hủy", "Cancel"), role: .cancel) {
+                        manager.cancelDownload(region: region)
+                    }
+                    .font(.caption.weight(.semibold))
+                }
+                ProgressView(value: progress)
+                    .tint(Theme.teal)
+                Text("\(OfflineMapManager.formatBytes(written)) / \(total > 0 ? OfflineMapManager.formatBytes(total) : "…")")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 4)
+
+        case .installed(let version, let sizeBytes):
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                    .font(.title3)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(region.displayName)
+                        .font(.subheadline.weight(.semibold))
+                    Text(L("Đã tải · \(OfflineMapManager.formatBytes(sizeBytes)) · \(version)",
+                           "Downloaded · \(OfflineMapManager.formatBytes(sizeBytes)) · \(version)"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 6)
+                if manager.hasUpdate(for: region) {
+                    Button(L("Cập nhật", "Update")) {
+                        manager.startDownload(region: region)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.teal)
+                }
+                Button(role: .destructive) {
+                    manager.deleteRegion(region)
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.subheadline)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel(L("Xóa \(region.displayName)", "Delete \(region.displayName)"))
+            }
+            .padding(.vertical, 2)
+
+        case .failed(let message):
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(region.displayName).font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Button(L("Thử lại", "Retry")) {
+                        manager.startDownload(region: region)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.teal)
+                }
+                Text(message)
+                    .font(.caption).foregroundStyle(.red)
+            }
+            .padding(.vertical, 2)
+        }
     }
 }
 

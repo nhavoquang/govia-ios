@@ -1,27 +1,74 @@
+import CoreLocation
 import Foundation
 
-/// Manages downloading, storing, updating and deleting the offline Vietnam Valhalla tile archive
-/// (`vietnam-valhalla.tar`) in Application Support (excluded from iCloud backup).
+/// Manages downloading, updating, and deleting Vietnam offline routing regions
+/// (North, Central & Highlands, South) stored in Application Support (excluded from iCloud backup).
 @MainActor
 final class OfflineMapManager: NSObject, ObservableObject {
     static let shared = OfflineMapManager()
 
-    /// Permanent rolling release manifest hosted on the public `govia-tiles` repository.
     static let defaultManifestURL = URL(
         string: "https://github.com/nhavoquang/govia-tiles/releases/download/offline-tiles-latest/manifest.json"
     )!
 
+    enum RegionID: String, CaseIterable, Identifiable, Codable {
+        case north
+        case central
+        case south
+
+        var id: String { rawValue }
+
+        var displayName: String {
+            switch self {
+            case .north: return L("Miền Bắc", "Northern Vietnam")
+            case .central: return L("Miền Trung & Tây Nguyên", "Central & Highlands")
+            case .south: return L("Miền Nam", "Southern Vietnam")
+            }
+        }
+
+        var defaultSubtitle: String {
+            switch self {
+            case .north: return L("Hà Nội, Hải Phòng, Quảng Ninh, Thanh Hóa…", "Hanoi, Hai Phong, Quang Ninh, Thanh Hoa…")
+            case .central: return L("Đà Nẵng, Huế, Nha Trang, Đà Lạt…", "Da Nang, Hue, Nha Trang, Da Lat…")
+            case .south: return L("TP.HCM, Bình Dương, Vũng Tàu, Cần Thơ…", "HCMC, Binh Duong, Vung Tau, Can Tho…")
+            }
+        }
+
+        /// Overlapping latitude/longitude bounds matching the build script so border trips stay covered.
+        var bounds: (minLat: Double, maxLat: Double, minLon: Double, maxLon: Double) {
+            switch self {
+            case .north: return (19.2, 23.6, 102.0, 109.6)
+            case .central: return (11.5, 20.0, 102.0, 109.6)
+            case .south: return (8.3, 12.6, 102.0, 109.6)
+            }
+        }
+
+        func contains(_ c: CLLocationCoordinate2D) -> Bool {
+            let b = bounds
+            return c.latitude >= b.minLat && c.latitude <= b.maxLat &&
+                c.longitude >= b.minLon && c.longitude <= b.maxLon
+        }
+    }
+
     struct Manifest: Codable, Equatable {
+        let version: String
+        let updatedAt: String?
+        let regions: [RegionInfo]
+    }
+
+    struct RegionInfo: Codable, Equatable, Identifiable {
         let id: String
         let name: String
-        let version: String
-        let updatedAt: String
+        let subtitle: String?
+        let minLat: Double
+        let maxLat: Double
+        let minLon: Double
+        let maxLon: Double
         let sizeBytes: Int64
-        let sha256: String
         let url: String
     }
 
-    enum State: Equatable {
+    enum RegionState: Equatable {
         case notInstalled
         case checking
         case downloading(progress: Double, written: Int64, total: Int64)
@@ -29,16 +76,20 @@ final class OfflineMapManager: NSObject, ObservableObject {
         case failed(String)
     }
 
-    @Published private(set) var state: State = .notInstalled
-    @Published private(set) var availableManifest: Manifest?
+    @Published private(set) var states: [RegionID: RegionState] = [:]
+    @Published private(set) var remoteManifest: Manifest?
+    @Published private(set) var isCheckingCatalog = false
+    @Published private(set) var catalogError: String?
     @Published var preferOffline: Bool {
         didSet { UserDefaults.standard.set(preferOffline, forKey: Self.preferOfflineKey) }
     }
 
-    private static let versionKey = "offline.valhalla.vietnam.version"
     private static let preferOfflineKey = "offline.valhalla.preferOffline"
+    private static func versionKey(for region: RegionID) -> String { "offline.valhalla.\(region.rawValue).version" }
 
-    private var downloadTask: URLSessionDownloadTask?
+    private var activeTasks: [RegionID: URLSessionDownloadTask] = [:]
+    private var taskToRegion: [Int: RegionID] = [:]
+
     private lazy var downloadSession: URLSession = {
         let cfg = URLSessionConfiguration.default
         cfg.waitsForConnectivity = true
@@ -46,25 +97,53 @@ final class OfflineMapManager: NSObject, ObservableObject {
         return URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
     }()
 
-    /// Directory holding offline Valhalla tile extracts (excluded from iCloud backup).
     nonisolated static var directoryURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("Valhalla", isDirectory: true)
     }
 
-    /// Path to the local Vietnam Valhalla `.tar` extract (mmapped directly without unpacking).
-    nonisolated static var tarURL: URL {
+    nonisolated static func tarURL(for region: RegionID) -> URL {
+        directoryURL.appendingPathComponent("vietnam-\(region.rawValue).tar")
+    }
+
+    /// Legacy whole-country filename (kept for seamless compatibility if already downloaded).
+    nonisolated static var legacyTarURL: URL {
         directoryURL.appendingPathComponent("vietnam-valhalla.tar")
     }
 
-    nonisolated static var isInstalledOnDisk: Bool {
-        let path = tarURL.path
+    nonisolated static func isInstalledOnDisk(_ region: RegionID) -> Bool {
+        let path = tarURL(for: region).path
         guard FileManager.default.fileExists(atPath: path),
               let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-              let size = attrs[.size] as? Int64 else {
-            return false
-        }
+              let size = attrs[.size] as? Int64 else { return false }
         return size > 1_000_000
+    }
+
+    nonisolated static var hasAnyInstalledRegion: Bool {
+        if RegionID.allCases.contains(where: { isInstalledOnDisk($0) }) { return true }
+        let legacy = legacyTarURL.path
+        if FileManager.default.fileExists(atPath: legacy),
+           let attrs = try? FileManager.default.attributesOfItem(atPath: legacy),
+           let size = attrs[.size] as? Int64, size > 1_000_000 {
+            return true
+        }
+        return false
+    }
+
+    /// Picks the installed regional `.tar` that covers both `start` and `end`, or nil if none covers both.
+    nonisolated static func tarURLCovering(start: CLLocationCoordinate2D, end: CLLocationCoordinate2D) -> URL? {
+        for region in RegionID.allCases where isInstalledOnDisk(region) {
+            if region.contains(start) && region.contains(end) {
+                return tarURL(for: region)
+            }
+        }
+        let legacy = legacyTarURL
+        if FileManager.default.fileExists(atPath: legacy.path),
+           let attrs = try? FileManager.default.attributesOfItem(atPath: legacy.path),
+           let size = attrs[.size] as? Int64, size > 1_000_000 {
+            return legacy
+        }
+        return nil
     }
 
     nonisolated static var isOfflinePreferred: Bool {
@@ -76,35 +155,46 @@ final class OfflineMapManager: NSObject, ObservableObject {
         let savedPref = UserDefaults.standard.object(forKey: Self.preferOfflineKey) as? Bool ?? true
         self.preferOffline = savedPref
         super.init()
-        refreshInstalledState()
+        refreshAllStates()
     }
 
-    var isInstalled: Bool {
-        if case .installed = state { return true }
-        return false
+    func state(for region: RegionID) -> RegionState {
+        states[region] ?? .notInstalled
     }
 
-    var hasUpdate: Bool {
-        guard case .installed(let current, _) = state,
-              let remote = availableManifest else { return false }
-        return !remote.version.isEmpty && remote.version != current
+    func info(for region: RegionID) -> RegionInfo? {
+        remoteManifest?.regions.first { $0.id == region.rawValue }
     }
 
-    func refreshInstalledState() {
-        let path = Self.tarURL.path
-        if Self.isInstalledOnDisk,
-           let attrs = try? FileManager.default.attributesOfItem(atPath: path),
-           let size = attrs[.size] as? Int64 {
-            let ver = UserDefaults.standard.string(forKey: Self.versionKey) ?? L("Đã tải", "Installed")
-            state = .installed(version: ver, sizeBytes: size)
-        } else {
-            state = .notInstalled
+    func hasUpdate(for region: RegionID) -> Bool {
+        guard case .installed(let current, _) = state(for: region),
+              let remoteVer = remoteManifest?.version, !remoteVer.isEmpty else { return false }
+        return remoteVer != current
+    }
+
+    func refreshAllStates() {
+        for region in RegionID.allCases {
+            refreshState(for: region)
         }
     }
 
-    func checkForUpdates() async {
-        let prev = state
-        if !isInstalled { state = .checking }
+    func refreshState(for region: RegionID) {
+        if activeTasks[region] != nil { return }
+        let path = Self.tarURL(for: region).path
+        if Self.isInstalledOnDisk(region),
+           let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+           let size = attrs[.size] as? Int64 {
+            let ver = UserDefaults.standard.string(forKey: Self.versionKey(for: region)) ?? L("Đã tải", "Downloaded")
+            states[region] = .installed(version: ver, sizeBytes: size)
+        } else {
+            states[region] = .notInstalled
+        }
+    }
+
+    func fetchCatalog() async {
+        isCheckingCatalog = true
+        catalogError = nil
+        defer { isCheckingCatalog = false }
         do {
             var req = URLRequest(url: Self.defaultManifestURL)
             req.cachePolicy = .reloadIgnoringLocalCacheData
@@ -112,55 +202,51 @@ final class OfflineMapManager: NSObject, ObservableObject {
             let (data, response) = try await URLSession.shared.data(for: req)
             if let http = response as? HTTPURLResponse, http.statusCode != 200 {
                 throw NSError(domain: "OfflineMap", code: http.statusCode,
-                              userInfo: [NSLocalizedDescriptionKey: L("Dữ liệu bản đồ đang được chuẩn bị trên máy chủ. Vui lòng thử lại sau ít phút.",
+                              userInfo: [NSLocalizedDescriptionKey: L("Dữ liệu bản đồ đang được cập nhật trên máy chủ. Vui lòng thử lại sau ít phút.",
                                                                       "Offline map data is being prepared. Please try again in a few minutes.")])
             }
             let manifest = try JSONDecoder().decode(Manifest.self, from: data)
-            availableManifest = manifest
-            if isInstalled {
-                refreshInstalledState()
-            } else {
-                state = .notInstalled
-            }
+            remoteManifest = manifest
         } catch {
-            if case .installed = prev {
-                state = prev
-            } else {
-                state = .failed(error.localizedDescription)
-            }
+            catalogError = L("Dữ liệu bản đồ đang được chuẩn bị. Vui lòng thử lại sau ít phút.",
+                             "Offline map data is being prepared. Please try again shortly.")
         }
     }
 
-    func startDownload() {
-        guard downloadTask == nil else { return }
+    func startDownload(region: RegionID) {
+        guard activeTasks[region] == nil else { return }
+        states[region] = .checking
         Task {
-            if availableManifest == nil {
-                await checkForUpdates()
+            if info(for: region) == nil {
+                await fetchCatalog()
             }
-            guard let manifest = availableManifest, let url = URL(string: manifest.url) else {
-                if case .failed = state { return }
-                state = .failed(L("Không thể kết nối để tải bản đồ. Vui lòng kiểm tra mạng và thử lại.", "Unable to connect to download the map. Please check your connection and try again."))
+            guard let item = info(for: region), let url = URL(string: item.url) else {
+                states[region] = .failed(catalogError ?? L("Không thể tải dữ liệu khu vực này lúc này. Vui lòng thử lại sau.",
+                                                           "Unable to download this region right now. Please try again later."))
                 return
             }
-            state = .downloading(progress: 0, written: 0, total: manifest.sizeBytes)
+            states[region] = .downloading(progress: 0, written: 0, total: item.sizeBytes)
             let task = downloadSession.downloadTask(with: url)
-            downloadTask = task
+            activeTasks[region] = task
+            taskToRegion[task.taskIdentifier] = region
             task.resume()
         }
     }
 
-    func cancelDownload() {
-        downloadTask?.cancel()
-        downloadTask = nil
-        refreshInstalledState()
+    func cancelDownload(region: RegionID) {
+        if let task = activeTasks.removeValue(forKey: region) {
+            taskToRegion.removeValue(forKey: task.taskIdentifier)
+            task.cancel()
+        }
+        refreshState(for: region)
     }
 
-    func deleteOfflineMap() {
-        cancelDownload()
+    func deleteRegion(_ region: RegionID) {
+        cancelDownload(region: region)
         ValhallaRouter.shared.close()
-        try? FileManager.default.removeItem(at: Self.tarURL)
-        UserDefaults.standard.removeObject(forKey: Self.versionKey)
-        state = .notInstalled
+        try? FileManager.default.removeItem(at: Self.tarURL(for: region))
+        UserDefaults.standard.removeObject(forKey: Self.versionKey(for: region))
+        states[region] = .notInstalled
     }
 
     static func formatBytes(_ bytes: Int64) -> String {
@@ -169,8 +255,10 @@ final class OfflineMapManager: NSObject, ObservableObject {
         return f.string(fromByteCount: bytes)
     }
 
-    private func finishDownload(tempURL: URL) {
-        downloadTask = nil
+    private func finishDownload(region: RegionID, tempURL: URL) {
+        if let task = activeTasks.removeValue(forKey: region) {
+            taskToRegion.removeValue(forKey: task.taskIdentifier)
+        }
         do {
             let fm = FileManager.default
             var dirURL = Self.directoryURL
@@ -180,7 +268,7 @@ final class OfflineMapManager: NSObject, ObservableObject {
             try? dirURL.setResourceValues(dirValues)
 
             ValhallaRouter.shared.close()
-            var destURL = Self.tarURL
+            var destURL = Self.tarURL(for: region)
             if fm.fileExists(atPath: destURL.path) {
                 try fm.removeItem(at: destURL)
             }
@@ -189,12 +277,13 @@ final class OfflineMapManager: NSObject, ObservableObject {
             fileValues.isExcludedFromBackup = true
             try? destURL.setResourceValues(fileValues)
 
-            let version = availableManifest?.version ?? Self.todayVersion()
-            UserDefaults.standard.set(version, forKey: Self.versionKey)
+            let version = remoteManifest?.version ?? Self.todayVersion()
+            UserDefaults.standard.set(version, forKey: Self.versionKey(for: region))
             ValhallaRouter.shared.reload()
-            refreshInstalledState()
+            refreshState(for: region)
         } catch {
-            state = .failed(error.localizedDescription)
+            states[region] = .failed(L("Lưu bản đồ thất bại. Kiểm tra dung lượng trống trên máy.",
+                                       "Could not save map. Please check available device storage."))
         }
     }
 
@@ -209,42 +298,55 @@ extension OfflineMapManager: URLSessionDownloadDelegate {
     nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                                 didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                                 totalBytesExpectedToWrite: Int64) {
+        let tid = downloadTask.taskIdentifier
         Task { @MainActor in
+            guard let region = self.taskToRegion[tid] else { return }
             let expected = totalBytesExpectedToWrite > 0
                 ? totalBytesExpectedToWrite
-                : (self.availableManifest?.sizeBytes ?? 0)
+                : (self.info(for: region)?.sizeBytes ?? 0)
             let progress = expected > 0 ? min(1, max(0, Double(totalBytesWritten) / Double(expected))) : 0
-            self.state = .downloading(progress: progress, written: totalBytesWritten, total: expected)
+            self.states[region] = .downloading(progress: progress, written: totalBytesWritten, total: expected)
         }
     }
 
     nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                                 didFinishDownloadingTo location: URL) {
-        // Move to a safe temporary location before URLSession deletes `location` upon return.
+        let tid = downloadTask.taskIdentifier
         let staging = FileManager.default.temporaryDirectory
-            .appendingPathComponent("vietnam-valhalla-\(UUID().uuidString).tar")
+            .appendingPathComponent("vietnam-region-\(UUID().uuidString).tar")
         do {
             try FileManager.default.moveItem(at: location, to: staging)
             Task { @MainActor in
-                self.finishDownload(tempURL: staging)
+                guard let region = self.taskToRegion[tid] else {
+                    try? FileManager.default.removeItem(at: staging)
+                    return
+                }
+                self.finishDownload(region: region, tempURL: staging)
             }
         } catch {
             Task { @MainActor in
-                self.downloadTask = nil
-                self.state = .failed(error.localizedDescription)
+                if let region = self.taskToRegion[tid] {
+                    self.activeTasks.removeValue(forKey: region)
+                    self.taskToRegion.removeValue(forKey: tid)
+                    self.states[region] = .failed(L("Không thể xử lý tệp tải về. Vui lòng thử lại.",
+                                                    "Could not process downloaded file. Please retry."))
+                }
             }
         }
     }
 
     nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let error else { return }
+        let tid = task.taskIdentifier
         let ns = error as NSError
         Task { @MainActor in
-            self.downloadTask = nil
+            guard let region = self.taskToRegion.removeValue(forKey: tid) else { return }
+            self.activeTasks.removeValue(forKey: region)
             if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled {
-                self.refreshInstalledState()
+                self.refreshState(for: region)
             } else {
-                self.state = .failed(error.localizedDescription)
+                self.states[region] = .failed(L("Tải bị gián đoạn. Vui lòng kiểm tra mạng và thử lại.",
+                                                "Download interrupted. Please check your connection and retry."))
             }
         }
     }
