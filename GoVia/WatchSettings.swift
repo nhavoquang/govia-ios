@@ -73,6 +73,8 @@ final class WatchSettings: ObservableObject {
     @Published var showZoomCtrl: Bool { didSet { save() } }
     /// Dual-Mode: 0 = Live Stream `vp` (default), 1 = Offline City Tiles + Auto-Fallback.
     @Published var mapMode: Int { didSet { save() } }
+    /// 2.5D Game/Cockpit perspective mode on Watch (OFF by default).
+    @Published var gameMode25D: Bool { didSet { save() } }
     /// Wrist Angle Offset in degrees [-90, +90] for comfortable riding angle.
     @Published var wristOffsetDeg: Int {
         didSet {
@@ -112,6 +114,7 @@ final class WatchSettings: ObservableObject {
         showAlerts = defaults.object(forKey: "watch.al") as? Bool ?? false
         showZoomCtrl = defaults.object(forKey: "watch.zc") as? Bool ?? false
         mapMode = defaults.integer(forKey: "watch.mapMode")
+        gameMode25D = defaults.object(forKey: "watch.g25") as? Bool ?? false
         wristOffsetDeg = max(-90, min(90, defaults.integer(forKey: "watch.wo")))
         needsSync = defaults.bool(forKey: "watch.needsSync")
     }
@@ -140,6 +143,7 @@ final class WatchSettings: ObservableObject {
         defaults.set(showAlerts, forKey: "watch.al")
         defaults.set(showZoomCtrl, forKey: "watch.zc")
         defaults.set(mapMode, forKey: "watch.mapMode")
+        defaults.set(gameMode25D, forKey: "watch.g25")
         defaults.set(wristOffsetDeg, forKey: "watch.wo")
         needsSync = true
         defaults.set(true, forKey: "watch.needsSync")
@@ -190,7 +194,7 @@ final class WatchSettings: ObservableObject {
         let e2 = faceShape == .round ? hudExt2Round : hudExt2Rect
         let hud = "[\(pm(trip.x)),\(pm(trip.y)),\(pm(sl.x)),\(pm(sl.y)),\(pm(e1.x)),\(pm(e1.y)),\(pm(e2.x)),\(pm(e2.y))]"
         let isGT = roadDetail == .full
-        return "{\"t\":\"cfg\",\"as\":\(autoStart ? 1 : 0),\"vb\":\(vibrate ? 1 : 0),\"ks\":\(keepScreenOn ? 1 : 0),\"zm\":\(zoom.rawValue),\"th\":\"\(theme.rawValue)\",\"lg\":\"\(L10n.code)\",\"ck\":\(showClock ? 1 : 0),\"cr\":\(permille(clockRect)),\"cc\":\(permille(clockRound)),\"wo\":\(wristOffsetDeg),\"m\":\(mapMode),\"dt\":\(dynamicFrameIntervalMs),\"smR\":\(dynamicSmoothRadiusM),\"ml\":\(dynamicMaxLabels),\"sb\":\(isGT && showBlocks ? 1 : 0),\"sa\":\(isGT && showAlerts ? 1 : 0),\"sz\":\(isGT && showZoomCtrl ? 1 : 0),\"hud\":\(hud)}"
+        return "{\"t\":\"cfg\",\"as\":\(autoStart ? 1 : 0),\"vb\":\(vibrate ? 1 : 0),\"ks\":\(keepScreenOn ? 1 : 0),\"zm\":\(zoom.rawValue),\"th\":\"\(theme.rawValue)\",\"lg\":\"\(L10n.code)\",\"ck\":\(showClock ? 1 : 0),\"cr\":\(permille(clockRect)),\"cc\":\(permille(clockRound)),\"wo\":\(wristOffsetDeg),\"m\":\(mapMode),\"g25\":\(gameMode25D ? 1 : 0),\"dt\":\(dynamicFrameIntervalMs),\"smR\":\(dynamicSmoothRadiusM),\"ml\":\(dynamicMaxLabels),\"sb\":\(isGT && showBlocks ? 1 : 0),\"sa\":\(isGT && showAlerts ? 1 : 0),\"sz\":\(isGT && showZoomCtrl ? 1 : 0),\"hud\":\(hud)}"
     }
 
     private static func point(_ array: [Any]?) -> CGPoint? {

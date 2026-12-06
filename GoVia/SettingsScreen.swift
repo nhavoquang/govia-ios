@@ -319,6 +319,17 @@ struct WatchSettingsSection: View {
                 }
                 .onChange(of: settings.showZoomCtrl) { _ in nav.syncWatchSettingsNow() }
             }
+            Toggle(isOn: $settings.gameMode25D) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "car.rear.road.lane", color: Theme.teal)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("Chế độ 2.5D (Góc nhìn Game)", "2.5D Cockpit Mode"))
+                        Text(L("Hiển thị đường phối cảnh 2.5D trên nền đen tiết kiệm pin", "Perspective 2.5D road view on deep black AMOLED background"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .onChange(of: settings.gameMode25D) { _ in nav.syncWatchSettingsNow() }
             Toggle(isOn: $settings.showStreetNames) {
                 HStack(spacing: 12) {
                     IconTile(symbol: "signpost.right.fill", color: .teal)
