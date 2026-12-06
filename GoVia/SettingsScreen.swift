@@ -343,9 +343,6 @@ struct WatchSettingsSection: View {
                 }
             }
             .onChange(of: settings.showClock) { _ in nav.syncWatchSettingsNow() }
-            if settings.showClock {
-                ClockPositionPicker(settings: settings)
-            }
             HudLayoutPicker(settings: settings) {
                 nav.syncWatchSettingsNow()
             }

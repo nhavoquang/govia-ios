@@ -49,6 +49,7 @@ struct HudLayoutPicker: View {
                 ForEach(WatchSettings.FaceShape.allCases) { Text($0.label).tag($0) }
             }
             .pickerStyle(.segmented)
+            .onChange(of: settings.faceShape) { _ in onCommit() }
 
             Toggle(L("Hiện khung mẫu ext1 / ext2", "Preview spare slots ext1 / ext2"), isOn: $showSparePreview)
                 .font(.footnote)
@@ -67,9 +68,22 @@ struct HudLayoutPicker: View {
                         .frame(width: size.width * 0.32, height: size.height * 0.72)
                         .position(x: size.width * 0.16, y: size.height * 0.38)
                         .clipShape(outline(size))
+                    if settings.showClock {
+                        // Right corridor highlight (>= 66%) for clock pill
+                        Rectangle()
+                            .fill(Color.white.opacity(0.06))
+                            .overlay(
+                                Rectangle()
+                                    .strokeBorder(Color.white.opacity(0.28), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                            )
+                            .frame(width: size.width * 0.34, height: size.height * 0.72)
+                            .position(x: size.width * 0.83, y: size.height * 0.38)
+                            .clipShape(outline(size))
+                    }
 
                     draggableWidget(.trip, size: size, label: "42 km/h\n3,2 km\n6 phút", w: 0.22, h: 0.24, tint: Color(white: 0.16))
                     draggableWidget(.sl, size: size, label: "50", w: 0.14, h: 0.12, tint: .white, textColor: .black, border: .red, isCircle: true)
+                        .opacity(settings.showSpeedLimit ? 1 : 0.45)
                     if showSparePreview {
                         draggableWidget(.ext1, size: size, label: "EXT 1", w: 0.20, h: 0.08, tint: .indigo)
                         draggableWidget(.ext2, size: size, label: "EXT 2", w: 0.20, h: 0.08, tint: .orange)
