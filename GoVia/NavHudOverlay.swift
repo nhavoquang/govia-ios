@@ -164,14 +164,15 @@ struct NavLeftHudColumn: View {
             }
 
             if let alert {
-                HStack(spacing: 8) {
+                HStack(alignment: .top, spacing: 8) {
                     alertIcon(alert.kind)
                         .frame(width: 28, height: 28)
-                    VStack(alignment: .leading, spacing: 1) {
+                    VStack(alignment: .leading, spacing: 2) {
                         Text(alert.title)
                             .font(.system(size: 12, weight: .bold, design: .rounded))
                             .foregroundStyle(.primary)
-                            .lineLimit(1)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                         Text(NavModel.distanceText(Double(alert.distanceMeters)))
                             .font(.system(size: 11, weight: .semibold, design: .rounded))
                             .monospacedDigit()
@@ -180,6 +181,7 @@ struct NavLeftHudColumn: View {
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 7)
+                .frame(maxWidth: 185, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(Color(.systemBackground).opacity(0.94))

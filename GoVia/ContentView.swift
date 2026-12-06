@@ -409,8 +409,9 @@ struct MapScreen: View {
                             }
                         }
                     } label: {
-                        PlaceRow(symbol: "mappin.and.ellipse", color: .secondary,
-                                 title: suggestion.title, detail: suggestion.subtitle,
+                        PlaceRow(symbol: "mappin.and.ellipse", color: Theme.teal,
+                                 title: suggestion.title,
+                                 detail: suggestion.subtitle,
                                  distanceText: suggestion.coordinate.flatMap { distanceBadge(to: $0) })
                     }
                     .buttonStyle(.plain)
@@ -798,25 +799,27 @@ struct PlaceRow: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(color)
                 .frame(width: 34, height: 34)
-                .background(Color.primary.opacity(0.07), in: Circle())
+                .background(color.opacity(0.14), in: Circle())
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Color.primary)
                     .lineLimit(1)
                 if !detail.isEmpty {
                     Text(detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.footnote)
+                        .foregroundStyle(Color.primary.opacity(0.74))
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 4)
             if let distanceText, !distanceText.isEmpty {
                 Text(distanceText)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.teal)
             }
         }
         .padding(.vertical, 10)
