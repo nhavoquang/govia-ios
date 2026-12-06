@@ -586,7 +586,9 @@ struct RouteChoices: View {
                         // Routes that follow Apple Maps' suggestion say so.
                         Text(route.source == .apple
                              ? L("\(route.turns.count) rẽ · theo Apple", "\(route.turns.count) turns · via Apple")
-                             : L("\(route.turns.count) chỗ rẽ", "\(route.turns.count) turns"))
+                             : (route.source == .valhalla
+                                ? L("\(route.turns.count) rẽ · Offline", "\(route.turns.count) turns · Offline")
+                                : L("\(route.turns.count) chỗ rẽ", "\(route.turns.count) turns")))
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }

@@ -45,6 +45,7 @@ struct RouteTurn: Equatable {
 enum RouteSource: String {
     case osm
     case apple
+    case valhalla
 }
 
 struct RouteResult {
@@ -81,6 +82,11 @@ struct RoutingService {
                to end: CLLocationCoordinate2D,
                mode: TravelMode,
                heading: Double? = nil) async throws -> RouteResult {
+        if ValhallaRouter.shared.isAvailable {
+            if let offline = try? await ValhallaRouter.shared.route(from: start, to: end, mode: mode, heading: heading) {
+                return offline
+            }
+        }
         if let heading {
             do {
                 return try await fetch(Self.url(base: baseURL, from: start, to: end, mode: mode, heading: heading))
@@ -100,6 +106,12 @@ struct RoutingService {
     func routes(from start: CLLocationCoordinate2D,
                 to end: CLLocationCoordinate2D,
                 mode: TravelMode) async throws -> [RouteResult] {
+        if ValhallaRouter.shared.isAvailable {
+            if let offline = try? await ValhallaRouter.shared.routes(from: start, to: end, mode: mode),
+               !offline.isEmpty {
+                return offline
+            }
+        }
         guard let url = Self.url(base: baseURL, from: start, to: end, mode: mode, heading: nil, alternatives: true)
         else { throw RoutingError.noRoute }
         return try Self.parseAll(try await download(url))
@@ -113,6 +125,11 @@ struct RoutingService {
                to end: CLLocationCoordinate2D,
                via vias: [(CLLocationCoordinate2D, Double)],
                mode: TravelMode) async throws -> RouteResult {
+        if ValhallaRouter.shared.isAvailable {
+            if let offline = try? await ValhallaRouter.shared.route(from: start, to: end, via: vias, mode: mode) {
+                return offline
+            }
+        }
         guard let url = Self.viaURL(base: baseURL, from: start, to: end, via: vias, mode: mode)
         else { throw RoutingError.noRoute }
         return try Self.parse(try await download(url))

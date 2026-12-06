@@ -1,0 +1,311 @@
+import CoreLocation
+import Foundation
+import Valhalla
+import ValhallaConfigModels
+
+/// Runs Valhalla's C++ routing engine completely offline on the iPhone against the downloaded
+/// `vietnam-valhalla.tar` tile extract (`mmap`, zero server cost, < 50 ms reroutes, true motorbike profile).
+final class ValhallaRouter: @unchecked Sendable {
+    static let shared = ValhallaRouter()
+
+    private let queue = DispatchQueue(label: "com.nhavo.govia.valhalla", qos: .userInitiated)
+    private let lock = NSLock()
+    private var engine: Valhalla?
+
+    /// True when the offline Vietnam tile archive is present on disk and offline routing is enabled.
+    var isAvailable: Bool {
+        OfflineMapManager.isOfflinePreferred && OfflineMapManager.isInstalledOnDisk
+    }
+
+    func close() {
+        lock.lock()
+        let old = engine
+        engine = nil
+        lock.unlock()
+        old?.close()
+    }
+
+    func reload() {
+        close()
+    }
+
+    /// Computes primary + up to 2 alternative offline routes.
+    func routes(from start: CLLocationCoordinate2D,
+                to end: CLLocationCoordinate2D,
+                mode: TravelMode) async throws -> [RouteResult] {
+        let req = Self.buildRequestJSON(from: start, to: end, via: [], mode: mode, heading: nil, alternates: 2)
+        let raw = try await runRaw(req)
+        return try Self.parseAll(raw)
+    }
+
+    /// Computes a single offline route (used for fast < 50 ms reroutes with optional heading).
+    func route(from start: CLLocationCoordinate2D,
+               to end: CLLocationCoordinate2D,
+               mode: TravelMode,
+               heading: Double? = nil) async throws -> RouteResult {
+        if let heading, heading.isFinite {
+            let headedReq = Self.buildRequestJSON(from: start, to: end, via: [], mode: mode, heading: heading, alternates: 0)
+            if let raw = try? await runRaw(headedReq), let first = (try? Self.parseAll(raw))?.first {
+                return first
+            }
+        }
+        let req = Self.buildRequestJSON(from: start, to: end, via: [], mode: mode, heading: nil, alternates: 0)
+        let raw = try await runRaw(req)
+        guard let first = try Self.parseAll(raw).first else { throw RoutingError.noRoute }
+        return first
+    }
+
+    /// Computes an offline route passing through intermediate `via` waypoints.
+    func route(from start: CLLocationCoordinate2D,
+               to end: CLLocationCoordinate2D,
+               via vias: [(CLLocationCoordinate2D, Double)],
+               mode: TravelMode) async throws -> RouteResult {
+        let req = Self.buildRequestJSON(from: start, to: end, via: vias, mode: mode, heading: nil, alternates: 0)
+        let raw = try await runRaw(req)
+        guard let first = try Self.parseAll(raw).first else { throw RoutingError.noRoute }
+        return first
+    }
+
+    private func runRaw(_ requestJSON: String) async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                do {
+                    let v = try self.ensureEngine()
+                    let response = try v.route(rawRequest: requestJSON)
+                    continuation.resume(returning: response)
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    private func ensureEngine() throws -> Valhalla {
+        lock.lock()
+        if let existing = engine {
+            lock.unlock()
+            return existing
+        }
+        lock.unlock()
+
+        let tarURL = OfflineMapManager.tarURL
+        guard FileManager.default.fileExists(atPath: tarURL.path) else {
+            throw RoutingError.noRoute
+        }
+        let config = try ValhallaConfig(tileExtractTar: tarURL)
+        let created = try Valhalla(config)
+
+        lock.lock()
+        if let existing = engine {
+            lock.unlock()
+            created.close()
+            return existing
+        }
+        engine = created
+        lock.unlock()
+        return created
+    }
+
+    // MARK: - Request Builder
+
+    static func buildRequestJSON(from start: CLLocationCoordinate2D,
+                                 to end: CLLocationCoordinate2D,
+                                 via vias: [(CLLocationCoordinate2D, Double)],
+                                 mode: TravelMode,
+                                 heading: Double?,
+                                 alternates: Int) -> String {
+        var locations: [[String: Any]] = []
+        var origin: [String: Any] = ["lat": start.latitude, "lon": start.longitude, "type": "break"]
+        if let heading, heading.isFinite {
+            origin["heading"] = (Int(heading.rounded()) % 360 + 360) % 360
+            origin["heading_tolerance"] = 60
+        }
+        locations.append(origin)
+
+        for (coord, bearing) in vias {
+            var wp: [String: Any] = ["lat": coord.latitude, "lon": coord.longitude, "type": "through"]
+            if bearing.isFinite {
+                wp["heading"] = (Int(bearing.rounded()) % 360 + 360) % 360
+                wp["heading_tolerance"] = 50
+            }
+            locations.append(wp)
+        }
+        locations.append(["lat": end.latitude, "lon": end.longitude, "type": "break"])
+
+        let costing: String
+        let costingOptions: [String: Any]
+        switch mode {
+        case .moto:
+            // Vietnam motorbike profile: avoid expressways (cao tốc), allow urban streets & alleys.
+            costing = "motor_scooter"
+            costingOptions = [
+                "motor_scooter": [
+                    "use_highways": 0.0,
+                    "use_primary": 0.65,
+                    "top_speed": 60,
+                    "use_ferry": 0.5
+                ]
+            ]
+        case .car:
+            costing = "auto"
+            costingOptions = [
+                "auto": [
+                    "use_ferry": 0.5
+                ]
+            ]
+        }
+
+        var payload: [String: Any] = [
+            "locations": locations,
+            "costing": costing,
+            "costing_options": costingOptions,
+            "units": "kilometers",
+            "directions_options": ["language": L10n.code == "vi" ? "vi-VN" : "en-US"]
+        ]
+        if alternates > 0 {
+            payload["alternates"] = alternates
+        }
+
+        guard let data = try? JSONSerialization.data(withJSONObject: payload),
+              let str = String(data: data, encoding: .utf8) else {
+            return "{}"
+        }
+        return str
+    }
+
+    // MARK: - Response Parser (Valhalla JSON -> GoVia RouteResult)
+
+    static func parseAll(_ jsonString: String) throws -> [RouteResult] {
+        guard let data = jsonString.data(using: .utf8),
+              let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw RoutingError.noRoute
+        }
+        var results: [RouteResult] = []
+        if let trip = root["trip"] as? [String: Any], let route = parseTrip(trip) {
+            results.append(route)
+        }
+        if let alts = root["alternates"] as? [[String: Any]] {
+            for alt in alts {
+                if let trip = alt["trip"] as? [String: Any], let route = parseTrip(trip) {
+                    results.append(route)
+                }
+            }
+        }
+        guard !results.isEmpty else { throw RoutingError.noRoute }
+        return results
+    }
+
+    private static func parseTrip(_ trip: [String: Any]) -> RouteResult? {
+        guard let legs = trip["legs"] as? [[String: Any]], !legs.isEmpty else { return nil }
+        var allCoords: [CLLocationCoordinate2D] = []
+        var turns: [RouteTurn] = []
+        var totalMeters = 0.0
+        var totalSeconds = 0.0
+        var pendingDistance = 0.0
+
+        for leg in legs {
+            guard let shape = leg["shape"] as? String else { continue }
+            let legCoords = decodePolyline6(shape)
+            guard !legCoords.isEmpty else { continue }
+
+            if allCoords.isEmpty {
+                allCoords.append(contentsOf: legCoords)
+            } else {
+                allCoords.append(contentsOf: legCoords.dropFirst())
+            }
+
+            if let summary = leg["summary"] as? [String: Any] {
+                totalMeters += (summary["length"] as? Double ?? 0) * 1000.0
+                totalSeconds += summary["time"] as? Double ?? 0
+            }
+
+            let maneuvers = leg["maneuvers"] as? [[String: Any]] ?? []
+            for (idx, m) in maneuvers.enumerated() {
+                let type = m["type"] as? Int ?? 0
+                let segMeters = (m["length"] as? Double ?? 0) * 1000.0
+                let names = m["street_names"] as? [String] ?? []
+                let street = names.first ?? ""
+                let shapeIdx = min(max(0, m["begin_shape_index"] as? Int ?? 0), legCoords.count - 1)
+                let coord = legCoords[shapeIdx]
+
+                // Skip the initial "Start" maneuver (type 1..3), carry its distance to the first real turn.
+                if idx == 0 && (type == 1 || type == 2 || type == 3) {
+                    pendingDistance += segMeters
+                    continue
+                }
+
+                let dir = mapDirection(type)
+                let dist = pendingDistance
+                pendingDistance = segMeters
+
+                if dir == "arrive" {
+                    turns.append(RouteTurn(direction: "arrive", distance: dist, street: street, location: coord))
+                } else {
+                    turns.append(RouteTurn(direction: dir, distance: dist, street: street, location: coord))
+                }
+            }
+        }
+
+        guard allCoords.count >= 2 else { return nil }
+        if turns.last?.direction != "arrive" {
+            turns.append(RouteTurn(direction: "arrive", distance: pendingDistance, street: "", location: allCoords.last!))
+        }
+        return RouteResult(
+            coordinates: allCoords,
+            distance: totalMeters,
+            duration: totalSeconds,
+            turns: turns,
+            source: .valhalla
+        )
+    }
+
+    /// Maps Valhalla maneuver type codes (1..37) to GoVia's 7 turn directions.
+    private static func mapDirection(_ type: Int) -> String {
+        switch type {
+        case 4, 5, 6: return "arrive"
+        case 12, 13: return "uturn"
+        case 11, 21: return "sharp_right"
+        case 14, 17: return "sharp_left"
+        case 9, 10, 20, 23: return "right"
+        case 15, 16, 18, 24: return "left"
+        default: return "straight"
+        }
+    }
+
+    /// Decodes Valhalla's precision-6 encoded polyline string into `CLLocationCoordinate2D` array.
+    static func decodePolyline6(_ encoded: String) -> [CLLocationCoordinate2D] {
+        var coords: [CLLocationCoordinate2D] = []
+        let bytes = Array(encoded.utf8)
+        var i = 0
+        var lat: Int64 = 0
+        var lon: Int64 = 0
+
+        while i < bytes.count {
+            var shift: Int64 = 0
+            var result: Int64 = 0
+            var b: Int64 = 0
+            repeat {
+                guard i < bytes.count else { break }
+                b = Int64(bytes[i]) - 63
+                i += 1
+                result |= (b & 0x1F) << shift
+                shift += 5
+            } while b >= 0x20
+            lat += (result & 1) != 0 ? ~(result >> 1) : (result >> 1)
+
+            shift = 0
+            result = 0
+            repeat {
+                guard i < bytes.count else { break }
+                b = Int64(bytes[i]) - 63
+                i += 1
+                result |= (b & 0x1F) << shift
+                shift += 5
+            } while b >= 0x20
+            lon += (result & 1) != 0 ? ~(result >> 1) : (result >> 1)
+
+            coords.append(CLLocationCoordinate2D(latitude: Double(lat) / 1e6, longitude: Double(lon) / 1e6))
+        }
+        return coords
+    }
+}

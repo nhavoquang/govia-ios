@@ -25,6 +25,7 @@ struct SettingsScreen: View {
         NavigationStack {
             List {
                 watchSection
+                OfflineMapSection(manager: OfflineMapManager.shared)
                 languageSection
                 WatchSettingsSection(settings: nav.watchSettings, nav: nav)
                 navigationSection
@@ -371,6 +372,130 @@ struct WatchSettingsSection: View {
             Text(L("Trên đồng hồ", "On the watch"))
         } footer: {
             Text(L("Được gửi sang đồng hồ cùng lộ trình khi bạn bấm \"Gửi lên đồng hồ\". Bản đồ sáng tốn pin hơn bản đồ tối.", "Sent to the watch with the route when you tap \"Send to watch\". The light map uses more battery than the dark one."))
+        }
+        .tint(Theme.teal)
+    }
+}
+
+/// Offline Vietnam Valhalla routing package manager (download, update, delete, prefer-offline toggle).
+private struct OfflineMapSection: View {
+    @ObservedObject var manager: OfflineMapManager
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $manager.preferOffline) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "arrow.down.circle.fill", color: Theme.teal)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("Tìm đường Offline (Việt Nam)", "Offline routing (Vietnam)"))
+                        Text(L("Hỗ trợ Xe máy né cao tốc, reroute < 50ms không cần 4G", "True motorbike profile, < 50ms reroute without 4G"))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+
+            switch manager.state {
+            case .notInstalled:
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("Chưa tải dữ liệu Việt Nam", "Vietnam package not downloaded"))
+                            .font(.subheadline)
+                        if let m = manager.availableManifest {
+                            Text(L("Phiên bản \(m.version) · \(OfflineMapManager.formatBytes(m.sizeBytes))",
+                                   "Version \(m.version) · \(OfflineMapManager.formatBytes(m.sizeBytes))"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            Text(L("Tải 1 lần duy nhất từ GitHub Releases", "One-time download from GitHub Releases"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Button(L("Tải về", "Download")) {
+                        manager.startDownload()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.teal)
+                }
+
+            case .checking:
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text(L("Đang kiểm tra gói bản đồ Việt Nam…", "Checking Vietnam map package…"))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+
+            case .downloading(let progress, let written, let total):
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(L("Đang tải bản đồ Việt Nam… \(Int((progress * 100).rounded()))%",
+                               "Downloading Vietnam map… \(Int((progress * 100).rounded()))%"))
+                            .font(.subheadline.weight(.medium))
+                        Spacer()
+                        Button(L("Hủy", "Cancel"), role: .cancel) {
+                            manager.cancelDownload()
+                        }
+                        .font(.subheadline)
+                    }
+                    ProgressView(value: progress)
+                        .tint(Theme.teal)
+                    Text("\(OfflineMapManager.formatBytes(written)) / \(total > 0 ? OfflineMapManager.formatBytes(total) : "…")")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+
+            case .installed(let version, let sizeBytes):
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(L("Đã sẵn sàng toàn quốc Việt Nam", "Vietnam offline map ready"))
+                                .font(.subheadline.weight(.medium))
+                            Text(L("Phiên bản \(version) · \(OfflineMapManager.formatBytes(sizeBytes))",
+                                   "Version \(version) · \(OfflineMapManager.formatBytes(sizeBytes))"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                    HStack(spacing: 14) {
+                        if manager.hasUpdate {
+                            Button(L("Cập nhật mới", "Update now")) {
+                                manager.startDownload()
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(Theme.teal)
+                        } else {
+                            Button(L("Kiểm tra cập nhật", "Check updates")) {
+                                Task { await manager.checkForUpdates() }
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                        Spacer()
+                        Button(L("Xóa", "Delete"), role: .destructive) {
+                            manager.deleteOfflineMap()
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    .font(.subheadline)
+                }
+                .padding(.vertical, 4)
+
+            case .failed(let message):
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(message)
+                        .font(.caption).foregroundStyle(.red)
+                    Button(L("Thử lại", "Retry")) {
+                        manager.startDownload()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Theme.teal)
+                }
+                .padding(.vertical, 4)
+            }
+        } header: {
+            Text(L("Bản đồ dẫn đường Offline", "Offline routing map"))
+        } footer: {
+            Text(L("Khi đã tải, GoVia tự dùng lõi Valhalla ngay trên iPhone (nhanh < 50ms, hỗ trợ Xe máy, không tốn 4G). Nếu chưa tải, app tự động dùng máy chủ trực tuyến.",
+                   "When downloaded, GoVia routes locally with Valhalla on your iPhone (< 50ms, motorbike support, no mobile data). Otherwise it falls back to online routing."))
         }
         .tint(Theme.teal)
     }
