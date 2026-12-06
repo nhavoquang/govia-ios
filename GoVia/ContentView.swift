@@ -21,9 +21,8 @@ struct ContentView: View {
 
             if tab == .map && routeSimEnabled && nav.route != nil && !keyboardUp {
                 RouteSimulatorPanel(sim: nav.simulator)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 76)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .padding(.bottom, 180)
+                    .transition(.move(edge: .leading).combined(with: .opacity))
             }
 
             if tab == .watch {
