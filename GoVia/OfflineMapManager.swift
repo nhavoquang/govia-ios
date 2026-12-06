@@ -6,9 +6,9 @@ import Foundation
 final class OfflineMapManager: NSObject, ObservableObject {
     static let shared = OfflineMapManager()
 
-    /// Permanent rolling release manifest hosted on GitHub Releases (or override via UserDefaults for Cloudflare R2).
+    /// Permanent rolling release manifest hosted on the public `govia-tiles` repository.
     static let defaultManifestURL = URL(
-        string: "https://github.com/nhavoquang/govia-ios/releases/download/offline-tiles-latest/manifest.json"
+        string: "https://github.com/nhavoquang/govia-tiles/releases/download/offline-tiles-latest/manifest.json"
     )!
 
     struct Manifest: Codable, Equatable {
