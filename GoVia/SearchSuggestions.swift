@@ -18,6 +18,8 @@ final class SearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterD
     private let completer = MKLocalSearchCompleter()
     private var enrichTask: Task<Void, Never>?
     private var generation = 0
+    private var lastNear: CLLocationCoordinate2D?
+    private var cache: [String: (subtitle: String, coord: CLLocationCoordinate2D)] = [:]
 
     override init() {
         super.init()
@@ -31,6 +33,7 @@ final class SearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterD
             clear()
             return
         }
+        lastNear = near
         if let near {
             completer.region = MKCoordinateRegion(center: near, latitudinalMeters: 50_000, longitudinalMeters: 50_000)
         }
@@ -70,21 +73,45 @@ final class SearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterD
         return Place(name: title, detail: detail, coordinate: item.placemark.coordinate)
     }
 
-    /// Auto-enriches suggestions whose Apple completion subtitle is empty or a generic placeholder
-    /// (e.g. "Dong Da Market" -> "42 Lương Ngọc Quyến, Thuận Phước, Hải Châu, Đà Nẵng").
+    /// Auto-enriches suggestions whose Apple completion subtitle is empty or a generic placeholder:
+    /// 1) MKLocalSearch(completion:) -> 2) MKLocalSearch(naturalLanguageQuery:) -> 3) CLGeocoder reverse-geocode.
     private func enrichMissingSubtitles(for items: [Suggestion], gen: Int) {
         enrichTask?.cancel()
-        let targets = items.prefix(5).filter { $0.subtitle.isEmpty }
+        let targets = items.prefix(6).filter { $0.subtitle.isEmpty || $0.coordinate == nil }
         guard !targets.isEmpty else { return }
+        let region = completer.region
+        let near = lastNear
         enrichTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
             for target in targets {
                 if Task.isCancelled { return }
-                let req = MKLocalSearch.Request(completion: target.completion)
-                guard let mapItem = try? await MKLocalSearch(request: req).start().mapItems.first else { continue }
+                var mapItem: MKMapItem?
+                if let r1 = try? await MKLocalSearch(request: MKLocalSearch.Request(completion: target.completion)).start() {
+                    mapItem = r1.mapItems.first
+                }
+                if mapItem == nil {
+                    let qReq = MKLocalSearch.Request()
+                    qReq.naturalLanguageQuery = target.title
+                    if near != nil { qReq.region = region }
+                    if let r2 = try? await MKLocalSearch(request: qReq).start() {
+                        mapItem = r2.mapItems.first
+                    }
+                }
+                guard let item = mapItem else { continue }
                 if Task.isCancelled { return }
-                let addr = PlaceSearch.formatAddress(from: mapItem.placemark, excluding: target.title)
-                let coord = mapItem.placemark.coordinate
+                let coord = item.placemark.coordinate
+                var addr = PlaceSearch.formatAddress(from: item.placemark, excluding: target.title)
+                if addr.isEmpty {
+                    let loc = CLLocation(latitude: coord.latitude, longitude: coord.longitude)
+                    if let geo = try? await CLGeocoder().reverseGeocodeLocation(loc).first {
+                        addr = PlaceSearch.formatAddress(from: geo, excluding: target.title)
+                    }
+                }
+                if Task.isCancelled { return }
                 guard let self, self.generation == gen else { return }
+                if !addr.isEmpty {
+                    self.cache[target.title.lowercased()] = (addr, coord)
+                }
                 if let idx = self.suggestions.firstIndex(where: { $0.id == target.id }) {
                     if !addr.isEmpty { self.suggestions[idx].subtitle = addr }
                     self.suggestions[idx].coordinate = coord
@@ -94,7 +121,7 @@ final class SearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterD
     }
 
     nonisolated func completerDidUpdateResults(_ completer: MKLocalSearchCompleter) {
-        let items = completer.results.prefix(8).map {
+        let raw = completer.results.prefix(8).map {
             Suggestion(title: $0.title,
                        subtitle: Self.cleanSubtitle($0.subtitle, title: $0.title),
                        completion: $0)
@@ -102,7 +129,14 @@ final class SearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterD
         Task { @MainActor in
             self.generation += 1
             let gen = self.generation
-            let list = Array(items)
+            let list: [Suggestion] = raw.map { item in
+                var s = item
+                if let hit = self.cache[s.title.lowercased()] {
+                    if s.subtitle.isEmpty { s.subtitle = hit.subtitle }
+                    if s.coordinate == nil { s.coordinate = hit.coord }
+                }
+                return s
+            }
             self.suggestions = list
             self.enrichMissingSubtitles(for: list, gen: gen)
         }

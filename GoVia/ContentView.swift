@@ -418,7 +418,7 @@ struct MapScreen: View {
                 }
             }
         }
-        .frame(maxHeight: 360)
+        .frame(height: min(CGFloat(completer.suggestions.count) * 70, 340))
         .scrollDismissesKeyboard(.immediately)
         .floatingCard(radius: 20)
     }
