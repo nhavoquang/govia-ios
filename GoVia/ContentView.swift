@@ -185,8 +185,19 @@ struct MapScreen: View {
     @State private var recenterToken = 0
     @State private var isFollowingUser = false
     @State private var showWatchPreview = false
+    @State private var cardCollapsed = false
     @StateObject private var completer = SearchCompleter()
     @FocusState private var searchFocused: Bool
+
+    private var mapTopInset: CGFloat {
+        nav.isPhoneNavActive ? 145 : 64
+    }
+
+    private var mapBottomInset: CGFloat {
+        if searchFocused { return 0 }
+        if nav.destination == nil { return 120 }
+        return cardCollapsed ? 150 : 300
+    }
 
     /// Effective heading for heading-up camera rotation:
     /// - Route Simulator: bearing along simulated route (`lastLiveLocation.course`)
@@ -217,6 +228,10 @@ struct MapScreen: View {
                     liveLocation: nav.lastLiveLocation ?? location.location,
                     effectiveHeading: effectiveHeading,
                     isFollowingUser: isFollowingUser,
+                    signals: nav.mapSignals,
+                    alertsVersion: nav.mapAlertsVersion,
+                    topInset: mapTopInset,
+                    bottomInset: mapBottomInset,
                     onUserGesture: { isFollowingUser = false },
                     onPick: { coordinate in
                         searchFocused = false
@@ -232,23 +247,38 @@ struct MapScreen: View {
                     .transition(.opacity)
             }
 
-            VStack(spacing: 10) {
-                searchBar
-                if !nav.results.isEmpty {
-                    resultsList
-                } else if searchFocused && nav.searchText.isEmpty && !nav.recents.items.isEmpty {
-                    RecentList(recents: nav.recents) { place in
-                        searchFocused = false
-                        nav.choose(place, from: location.location)
+            VStack(alignment: .leading, spacing: 10) {
+                if nav.isPhoneNavActive && !searchFocused {
+                    NavTopTurnBanner(
+                        turn: nav.activeTurn,
+                        nextTurn: nav.nextTurn,
+                        distanceMeters: nav.distanceToTurn,
+                        fallbackDestination: nav.destinationName
+                    )
+                    NavLeftHudColumn(
+                        speedKmh: nav.currentSpeedKmh,
+                        speedLimit: nav.currentSpeedLimit,
+                        alert: nav.upcomingAlert
+                    )
+                } else {
+                    searchBar
+                    if !nav.results.isEmpty {
+                        resultsList
+                    } else if searchFocused && nav.searchText.isEmpty && !nav.recents.items.isEmpty {
+                        RecentList(recents: nav.recents) { place in
+                            searchFocused = false
+                            nav.choose(place, from: location.location)
+                        }
+                    } else if searchFocused && !completer.suggestions.isEmpty {
+                        suggestionList
                     }
-                } else if searchFocused && !completer.suggestions.isEmpty {
-                    suggestionList
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, 14)
             .padding(.top, 6)
         }
         .animation(.easeInOut(duration: 0.2), value: searchFocused)
+        .animation(.spring(response: 0.35, dampingFraction: 0.84), value: cardCollapsed)
         .safeAreaInset(edge: .bottom) {
             if !searchFocused {
                 VStack(alignment: .trailing, spacing: 12) {
@@ -262,10 +292,27 @@ struct MapScreen: View {
         }
         .onChange(of: searchFocused) { keyboardUp = $0 }
         .onChange(of: nav.watchNavigating) { active in
-            if active { isFollowingUser = true }
+            if active {
+                isFollowingUser = true
+                cardCollapsed = true
+            }
         }
         .onChange(of: nav.simulator.isActive) { active in
-            if active { isFollowingUser = true }
+            if active {
+                isFollowingUser = true
+                cardCollapsed = true
+            }
+        }
+        .onChange(of: nav.guidance.isActive) { active in
+            if active {
+                isFollowingUser = true
+                cardCollapsed = true
+            }
+        }
+        .onChange(of: location.location) { loc in
+            if let loc, nav.isPhoneNavActive, !nav.simulator.isActive {
+                nav.updatePhoneHud(at: loc)
+            }
         }
         .sheet(isPresented: $showWatchPreview) {
             if let watchRoute = nav.watchRoute {
@@ -427,16 +474,19 @@ struct MapScreen: View {
                     .font(.caption)
                     .foregroundStyle(.red)
             }
-            Text("© OpenStreetMap · OpenFreeMap · OSRM")
-                .font(.system(size: 9))
-                .foregroundStyle(.tertiary)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.bottom, -8)
+            if !cardCollapsed || nav.destination == nil {
+                Text("© OpenStreetMap · OpenFreeMap · Valhalla")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.bottom, -8)
+            }
         }
-        .padding(18)
+        .padding(.horizontal, cardCollapsed && nav.destination != nil ? 16 : 18)
+        .padding(.vertical, cardCollapsed && nav.destination != nil ? 13 : 18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .floatingCard(radius: 28)
+        .floatingCard(radius: cardCollapsed && nav.destination != nil ? 24 : 28)
     }
 
     /// No destination yet: a greeting and the recent places as one-tap chips.
@@ -471,54 +521,145 @@ struct MapScreen: View {
     }
 
     private var routeContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(nav.destinationName.isEmpty ? L("Điểm đã chọn", "Selected place") : nav.destinationName)
-                        .font(.system(.title3, design: .rounded).weight(.bold))
-                        .lineLimit(2)
-                    routeMeta
+        VStack(alignment: .leading, spacing: cardCollapsed ? 0 : 14) {
+            if cardCollapsed {
+                collapsedRouteBar
+            } else {
+                HStack(alignment: .top, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(nav.destinationName.isEmpty ? L("Điểm đã chọn", "Selected place") : nav.destinationName)
+                            .font(.system(.title3, design: .rounded).weight(.bold))
+                            .lineLimit(2)
+                        routeMeta
+                    }
+                    Spacer(minLength: 0)
+                    HStack(spacing: 8) {
+                        ModePicker(mode: $nav.mode)
+                            .onChange(of: nav.mode) { _ in nav.recalculate(from: location.location) }
+                        collapseToggleButton
+                    }
                 }
-                Spacer(minLength: 0)
-                ModePicker(mode: $nav.mode)
-                    .onChange(of: nav.mode) { _ in nav.recalculate(from: location.location) }
-            }
 
-            if nav.alternatives.count > 1 && !nav.isRouting {
-                RouteChoices(routes: nav.alternatives, selected: nav.selectedRoute) { nav.selectRoute($0) }
-            }
-
-            Button {
-                nav.sendToWatch()
-            } label: {
-                HStack(spacing: 8) {
-                    if nav.isSending { ProgressView().tint(.white) } else { Image(systemName: "applewatch.radiowaves.left.and.right") }
-                    Text(nav.isSending ? L("Đang gửi...", "Sending...") : L("Gửi lên đồng hồ", "Send to watch"))
+                if nav.alternatives.count > 1 && !nav.isRouting {
+                    RouteChoices(routes: nav.alternatives, selected: nav.selectedRoute) { nav.selectRoute($0) }
                 }
-            }
-            .buttonStyle(PrimaryButtonStyle())
-            .disabled(nav.watchRoute == nil || nav.isSending)
 
-            HStack(spacing: 10) {
-                PhoneGuidanceButton(guidance: nav.guidance,
-                                    canStart: nav.route != nil && !nav.isRouting,
-                                    start: { nav.startPhoneGuidance() })
                 Button {
-                    showWatchPreview = true
+                    nav.sendToWatch()
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.84)) {
+                        isFollowingUser = true
+                        cardCollapsed = true
+                    }
                 } label: {
-                    Label(L("Xem trước", "Preview"), systemImage: "eye")
+                    HStack(spacing: 8) {
+                        if nav.isSending { ProgressView().tint(.white) } else { Image(systemName: "applewatch.radiowaves.left.and.right") }
+                        Text(nav.isSending ? L("Đang gửi...", "Sending...") : L("Gửi lên đồng hồ", "Send to watch"))
+                    }
                 }
-                .buttonStyle(SoftButtonStyle())
-                .disabled(nav.watchRoute == nil)
+                .buttonStyle(PrimaryButtonStyle())
+                .disabled(nav.watchRoute == nil || nav.isSending)
+
+                HStack(spacing: 10) {
+                    PhoneGuidanceButton(guidance: nav.guidance,
+                                        canStart: nav.route != nil && !nav.isRouting,
+                                        start: {
+                                            nav.startPhoneGuidance()
+                                            withAnimation(.spring(response: 0.35, dampingFraction: 0.84)) {
+                                                isFollowingUser = true
+                                                cardCollapsed = true
+                                            }
+                                        })
+                    Button {
+                        showWatchPreview = true
+                    } label: {
+                        Label(L("Xem trước", "Preview"), systemImage: "eye")
+                    }
+                    .buttonStyle(SoftButtonStyle())
+                    .disabled(nav.watchRoute == nil)
+                }
+
+                PhoneGuidanceStatus(guidance: nav.guidance)
+
+                if let status = nav.sendStatus {
+                    Label(status, systemImage: "info.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
+        }
+    }
 
-            PhoneGuidanceStatus(guidance: nav.guidance)
+    private var collapseToggleButton: some View {
+        Button {
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            withAnimation(.spring(response: 0.35, dampingFraction: 0.84)) {
+                cardCollapsed.toggle()
+            }
+        } label: {
+            Image(systemName: cardCollapsed ? "chevron.up" : "chevron.down")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(.primary)
+                .frame(width: 34, height: 34)
+                .background(Color.primary.opacity(0.08), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(cardCollapsed ? L("Mở rộng", "Expand") : L("Thu gọn", "Collapse"))
+    }
 
-            if let status = nav.sendStatus {
-                Label(status, systemImage: "info.circle")
-                    .font(.caption)
+    private var etaClockText: String {
+        let secs = nav.isPhoneNavActive ? nav.remainingDuration : (nav.route?.duration ?? 0)
+        let eta = Date().addingTimeInterval(max(60, secs))
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        return f.string(from: eta)
+    }
+
+    private var collapsedRouteBar: some View {
+        let remDist = nav.isPhoneNavActive && nav.remainingDistance > 0 ? nav.remainingDistance : (nav.route?.distance ?? 0)
+        let remDur = nav.isPhoneNavActive && nav.remainingDuration > 0 ? nav.remainingDuration : (nav.route?.duration ?? 0)
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(etaClockText)
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .foregroundStyle(Theme.teal)
+                    .monospacedDigit()
+                Text(L("Giờ đến", "ETA"))
+                    .font(.caption2)
                     .foregroundStyle(.secondary)
             }
+            Divider().frame(height: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(NavModel.durationText(remDur))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                Text(L("Thời gian", "Time"))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Divider().frame(height: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(NavModel.distanceText(remDist))
+                    .font(.system(size: 16, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                Text(L("Quãng đường", "Distance"))
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 4)
+            collapseToggleButton
+            Button {
+                UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                cardCollapsed = false
+                nav.clear()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(Color.red.opacity(0.90), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(L("Kết thúc dẫn đường", "End navigation"))
         }
     }
 

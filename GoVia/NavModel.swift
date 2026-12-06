@@ -1,6 +1,20 @@
 import CoreLocation
 import Foundation
 
+struct UpcomingRoadAlert: Equatable {
+    enum Kind: String {
+        case speedCamera
+        case trafficLight
+        case school
+        case hospital
+        case market
+        case residential
+    }
+    var kind: Kind
+    var title: String
+    var distanceMeters: Int
+}
+
 @MainActor
 final class NavModel: ObservableObject {
     /// Used when the phone has no position yet or is far away (for example in the iOS Simulator).
@@ -50,8 +64,26 @@ final class NavModel: ObservableObject {
     /// Keeps the app alive in the background while the watch navigates, so reroutes get answered.
     private let keepAlive = WatchKeepAlive()
     /// True between the watch's "started" and its "arrived" / "ended".
-    private(set) var watchNavigating = false {
+    @Published private(set) var watchNavigating = false {
         didSet { guidance.suppressNotifications = watchNavigating }
+    }
+    /// Traffic lights, speed cameras and notable POIs along the current route for the iPhone map & HUD.
+    @Published private(set) var mapSignals: [MapSignal] = []
+    @Published private(set) var mapPlaces: [MapPlace] = []
+    @Published private(set) var mapAlertsVersion = 0
+    /// Live iPhone navigation HUD metrics (synced with real GPS, RouteSimulator, and Watch stream).
+    @Published private(set) var currentSpeedKmh = 0
+    @Published private(set) var currentSpeedLimit = 0
+    @Published private(set) var activeTurn: RouteTurn?
+    @Published private(set) var nextTurn: RouteTurn?
+    @Published private(set) var distanceToTurn: Double = 0
+    @Published private(set) var remainingDistance: Double = 0
+    @Published private(set) var remainingDuration: Double = 0
+    @Published private(set) var upcomingAlert: UpcomingRoadAlert?
+    private var signalsTask: Task<Void, Never>?
+
+    var isPhoneNavActive: Bool {
+        watchNavigating || guidance.isActive || simulator.isActive
     }
     private var rerouteGate = RerouteGate()
     /// Map detail of the last route; a reroute reuses it if Overpass is slow, so the new route is not delayed.
@@ -310,6 +342,7 @@ final class NavModel: ObservableObject {
 
         let now = Date()
         let speedKmh = location.speed > 0 ? location.speed * 3.6 : 0
+        updatePhoneHud(at: location)
         let minInterval: TimeInterval = speedKmh >= 10 ? 0.58 : 1.12
         guard force || now.timeIntervalSince(lastLivePosSentAt) >= minInterval else { return }
 
@@ -503,6 +536,103 @@ final class NavModel: ObservableObject {
         }
     }
 
+    /// Updates live iPhone HUD metrics (speed, speed limit, next 2 turns, ETA, and upcoming traffic light / camera / zone alert).
+    func updatePhoneHud(at location: CLLocation) {
+        currentSpeedKmh = max(0, Int((location.speed > 0 ? location.speed * 3.6 : 0).rounded()))
+        guard let route, route.coordinates.count >= 2 else { return }
+
+        let total = max(1, route.distance)
+        if let wRoute = watchRoute, wRoute.route.count >= 2,
+           let snap = WatchPacker.snapPoint(WatchPacker.project(location.coordinate, origin: wRoute.origin), to: wRoute.route) {
+            var cum = [Double](repeating: 0, count: wRoute.route.count)
+            for i in 1..<wRoute.route.count {
+                cum[i] = cum[i - 1] + hypot(Double(wRoute.route[i][0] - wRoute.route[i - 1][0]),
+                                            Double(wRoute.route[i][1] - wRoute.route[i - 1][1]))
+            }
+            let traveledM = cum[min(snap.seg, cum.count - 1)] +
+                hypot(snap.x - Double(wRoute.route[min(snap.seg, wRoute.route.count - 1)][0]),
+                      snap.y - Double(wRoute.route[min(snap.seg, wRoute.route.count - 1)][1]))
+            let routeLen = max(1, cum.last ?? total)
+            remainingDistance = max(0, routeLen - traveledM)
+            remainingDuration = route.duration * (remainingDistance / routeLen)
+
+            if !wRoute.speeds.isEmpty {
+                currentSpeedLimit = WatchPacker.speedLimitInfo(at: traveledM, speeds: wRoute.speeds).sl
+            }
+            if let idx = wRoute.turns.firstIndex(where: { cum[min(max(0, $0.at), cum.count - 1)] > traveledM + 5.0 }) {
+                let wt = wRoute.turns[idx]
+                let turnS = cum[min(max(0, wt.at), cum.count - 1)]
+                distanceToTurn = max(0, turnS - traveledM)
+                activeTurn = idx < route.turns.count ? route.turns[idx] : RouteTurn(direction: wt.direction, distance: distanceToTurn, street: wt.street, location: location.coordinate)
+                if idx + 1 < wRoute.turns.count {
+                    let wt2 = wRoute.turns[idx + 1]
+                    nextTurn = (idx + 1) < route.turns.count ? route.turns[idx + 1] : RouteTurn(direction: wt2.direction, distance: 0, street: wt2.street, location: location.coordinate)
+                } else {
+                    nextTurn = nil
+                }
+            } else if let last = route.turns.last {
+                activeTurn = last
+                nextTurn = nil
+                distanceToTurn = remainingDistance
+            }
+        } else {
+            remainingDistance = route.distance
+            remainingDuration = route.duration
+            activeTurn = route.turns.first
+            nextTurn = route.turns.count > 1 ? route.turns[1] : nil
+            distanceToTurn = route.turns.first?.distance ?? route.distance
+        }
+
+        // Find the closest upcoming traffic light, speed camera, or key zone (school/market/hospital) within 320 m.
+        let here = CLLocation(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude)
+        let heading = location.course >= 0 ? location.course : nil
+        var best: (priority: Int, dist: Double, alert: UpcomingRoadAlert)?
+
+        func consider(kind: UpcomingRoadAlert.Kind, priority: Int, title: String, coord: CLLocationCoordinate2D, maxDist: Double) {
+            let d = here.distance(from: CLLocation(latitude: coord.latitude, longitude: coord.longitude))
+            guard d >= 12 && d <= maxDist else { return }
+            if let h = heading {
+                let brg = Self.bearingDeg(from: location.coordinate, to: coord)
+                if Self.angleDiffDeg(h, brg) > 75 { return }
+            }
+            let cand = UpcomingRoadAlert(kind: kind, title: title, distanceMeters: Int(d.rounded()))
+            if let cur = best {
+                if priority < cur.priority || (priority == cur.priority && d < cur.dist) {
+                    best = (priority, d, cand)
+                }
+            } else {
+                best = (priority, d, cand)
+            }
+        }
+
+        for sig in mapSignals {
+            if sig.kind == .speedCamera {
+                consider(kind: .speedCamera, priority: 0, title: L("Camera giao thông", "Speed camera"), coord: sig.location, maxDist: 380)
+            } else {
+                consider(kind: .trafficLight, priority: 1, title: L("Đèn giao thông", "Traffic light"), coord: sig.location, maxDist: 280)
+            }
+        }
+        for pl in mapPlaces {
+            switch pl.kind {
+            case "s": consider(kind: .school, priority: 2, title: pl.name, coord: pl.location, maxDist: 220)
+            case "m": consider(kind: .market, priority: 2, title: pl.name, coord: pl.location, maxDist: 220)
+            case "h": consider(kind: .hospital, priority: 2, title: pl.name, coord: pl.location, maxDist: 240)
+            case "a": consider(kind: .residential, priority: 3, title: L("Khu vực \(pl.name)", "\(pl.name) area"), coord: pl.location, maxDist: 260)
+            default: break
+            }
+        }
+        upcomingAlert = best?.alert
+    }
+
+    private static func bearingDeg(from a: CLLocationCoordinate2D, to b: CLLocationCoordinate2D) -> Double {
+        let lat1 = a.latitude * .pi / 180, lat2 = b.latitude * .pi / 180
+        let dLon = (b.longitude - a.longitude) * .pi / 180
+        let y = sin(dLon) * cos(lat2)
+        let x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
+        let deg = atan2(y, x) * 180 / .pi
+        return (deg + 360).truncatingRemainder(dividingBy: 360)
+    }
+
     private static func angleDiffDeg(_ a: Double, _ b: Double) -> Double {
         var d = abs(a - b).truncatingRemainder(dividingBy: 360)
         if d > 180 { d = 360 - d }
@@ -514,12 +644,23 @@ final class NavModel: ObservableObject {
         endWatchTrip()
         routeTask?.cancel()
         appleTask?.cancel()
+        signalsTask?.cancel()
         pendingSend = false
         destination = nil
         destinationName = ""
         route = nil
         setAlternatives([])
         watchRoute = nil
+        mapSignals = []
+        mapPlaces = []
+        mapAlertsVersion += 1
+        activeTurn = nil
+        nextTurn = nil
+        upcomingAlert = nil
+        currentSpeedLimit = 0
+        distanceToTurn = 0
+        remainingDistance = 0
+        remainingDuration = 0
         routeVersion += 1
         sendStatus = nil
         errorText = nil
@@ -668,6 +809,24 @@ final class NavModel: ObservableObject {
         mapPending = false
         if Task.isCancelled { return }
         if !features.roads.isEmpty { lastFeatures = features }
+        if !features.places.isEmpty || !features.signals.isEmpty {
+            mapPlaces = features.places.filter { ["m", "s", "h", "p", "a"].contains($0.kind) }
+            if !features.signals.isEmpty {
+                mapSignals = RoadsService.deduplicateSignals(features.signals)
+            }
+            mapAlertsVersion += 1
+        }
+        if features.signals.isEmpty {
+            signalsTask?.cancel()
+            let coords = result.coordinates
+            signalsTask = Task { [weak self] in
+                guard let self else { return }
+                let fetched = await self.roadsService.trafficSignals(along: coords)
+                guard !Task.isCancelled, !fetched.isEmpty else { return }
+                self.mapSignals = fetched
+                self.mapAlertsVersion += 1
+            }
+        }
         if !features.roads.isEmpty || !features.water.isEmpty, let full = pack(features) {
             watchRoute = full
         }

@@ -25,12 +25,29 @@ struct MapPlace {
     var location: CLLocationCoordinate2D
 }
 
+/// Traffic light or speed camera point along the route (from OSM Overpass).
+struct MapSignal: Equatable {
+    enum Kind: String {
+        case trafficLight
+        case speedCamera
+    }
+    var kind: Kind
+    var name: String
+    var location: CLLocationCoordinate2D
+
+    static func == (a: MapSignal, b: MapSignal) -> Bool {
+        a.kind == b.kind && a.name == b.name &&
+            a.location.latitude == b.location.latitude && a.location.longitude == b.location.longitude
+    }
+}
+
 struct MapFeatures {
     var roads: [RoadLine] = []
     var water: [WaterArea] = []
     /// Parks, grass and woods (closed rings).
     var green: [WaterArea] = []
     var places: [MapPlace] = []
+    var signals: [MapSignal] = []
 }
 
 /// Caches the OpenFreeMap vector tile URL template across requests.
@@ -656,6 +673,7 @@ struct RoadsService {
           way["leisure"~"^(park|garden|pitch)$"](around:200,\(line));
           node["place"~"^(suburb|quarter|neighbourhood)$"]["name"](around:700,\(line));
           nwr["amenity"~"^(hospital|fuel|school|university|marketplace)$"]["name"](around:150,\(line));
+          node["highway"~"^(traffic_signals|speed_camera)$"](around:35,\(line));
         );
         out geom;
         """
@@ -684,6 +702,55 @@ struct RoadsService {
             }
         }
         throw lastError
+    }
+
+    /// Lightweight query for traffic lights & speed cameras directly along the route (non-blocking).
+    func trafficSignals(along route: [CLLocationCoordinate2D]) async -> [MapSignal] {
+        guard route.count >= 2 else { return [] }
+        let line = Self.thin(route, maxPoints: 45)
+            .map { String(format: "%.5f,%.5f", $0.latitude, $0.longitude) }
+            .joined(separator: ",")
+        let query = """
+        [out:json][timeout:6];
+        (
+          node["highway"="traffic_signals"](around:35,\(line));
+          node["highway"="speed_camera"](around:45,\(line));
+        );
+        out body;
+        """
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._*")
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
+        for endpoint in endpoints {
+            do {
+                var request = URLRequest(url: endpoint)
+                request.httpMethod = "POST"
+                request.setValue(HTTP.userAgent, forHTTPHeaderField: "User-Agent")
+                request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+                request.httpBody = Data(("data=" + encoded).utf8)
+                request.timeoutInterval = 8
+                let (data, response) = try await URLSession.shared.data(for: request)
+                guard (response as? HTTPURLResponse)?.statusCode == 200 else { continue }
+                let parsed = try Self.parse(data)
+                return Self.deduplicateSignals(parsed.signals)
+            } catch {
+                if Task.isCancelled { return [] }
+            }
+        }
+        return []
+    }
+
+    static func deduplicateSignals(_ raw: [MapSignal]) -> [MapSignal] {
+        var kept: [MapSignal] = []
+        for s in raw {
+            let loc = CLLocation(latitude: s.location.latitude, longitude: s.location.longitude)
+            let dup = kept.contains { existing in
+                existing.kind == s.kind &&
+                loc.distance(from: CLLocation(latitude: existing.location.latitude, longitude: existing.location.longitude)) < 35
+            }
+            if !dup { kept.append(s) }
+        }
+        return kept
     }
 
     /// "50" → 50, "50 mph" → 80; "VN:urban", "none", "signals"... → nil.
@@ -718,6 +785,13 @@ struct RoadsService {
         var result = MapFeatures()
         for element in response.elements {
             let tags = element.tags ?? [:]
+            if element.type == "node", let lat = element.lat, let lon = element.lon,
+               let hw = tags["highway"], hw == "traffic_signals" || hw == "speed_camera" {
+                let kind: MapSignal.Kind = hw == "speed_camera" ? .speedCamera : .trafficLight
+                let label = tags["name"] ?? (kind == .speedCamera ? L("Camera phạt nguội", "Speed camera") : L("Đèn giao thông", "Traffic light"))
+                result.signals.append(MapSignal(kind: kind, name: label, location: CLLocationCoordinate2D(latitude: lat, longitude: lon)))
+                continue
+            }
             if let kind = placeKind(tags), let name = tags["name"], !name.isEmpty {
                 let point = element.lat.flatMap { lat in element.lon.map { CLLocationCoordinate2D(latitude: lat, longitude: $0) } }
                     ?? element.centre

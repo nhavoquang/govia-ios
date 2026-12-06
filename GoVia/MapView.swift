@@ -21,6 +21,10 @@ struct MapView: UIViewRepresentable {
     var liveLocation: CLLocation? = nil
     var effectiveHeading: Double? = nil
     var isFollowingUser: Bool = false
+    var signals: [MapSignal] = []
+    var alertsVersion: Int = 0
+    var topInset: CGFloat = 0
+    var bottomInset: CGFloat = 0
     var onUserGesture: () -> Void = {}
     var onPick: (CLLocationCoordinate2D) -> Void
 
@@ -71,6 +75,8 @@ struct MapView: UIViewRepresentable {
         private var lastCameraAt: Date = .distantPast
         private var lastCameraHeading: Double = -999
         private var lastCameraCoord: CLLocationCoordinate2D?
+        private var shownAlertsVersion = -1
+        private var lastContentInset: UIEdgeInsets = .zero
 
         private static func angleDiff(_ a: Double, _ b: Double) -> Double {
             var d = abs(a - b).truncatingRemainder(dividingBy: 360)
@@ -139,6 +145,59 @@ struct MapView: UIViewRepresentable {
             }
         }
 
+        private static func makeTrafficLightImage() -> UIImage {
+            let size = CGSize(width: 24, height: 36)
+            return UIGraphicsImageRenderer(size: size).image { ctx in
+                let cg = ctx.cgContext
+                let body = UIBezierPath(roundedRect: CGRect(x: 3, y: 2, width: 18, height: 32), cornerRadius: 7)
+                cg.saveGState()
+                cg.setShadow(offset: CGSize(width: 0, height: 1), blur: 2.5, color: UIColor.black.withAlphaComponent(0.4).cgColor)
+                UIColor(white: 0.12, alpha: 1).setFill()
+                body.fill()
+                cg.restoreGState()
+                UIColor.white.setStroke()
+                body.lineWidth = 2
+                body.stroke()
+
+                let colors: [UIColor] = [
+                    UIColor(red: 1.0, green: 0.25, blue: 0.22, alpha: 1),
+                    UIColor(red: 1.0, green: 0.80, blue: 0.05, alpha: 1),
+                    UIColor(red: 0.15, green: 0.85, blue: 0.42, alpha: 1)
+                ]
+                for (idx, col) in colors.enumerated() {
+                    col.setFill()
+                    let r = CGRect(x: 8.5, y: 6.0 + CGFloat(idx) * 8.5, width: 7, height: 7)
+                    UIBezierPath(ovalIn: r).fill()
+                }
+            }
+        }
+
+        private static func makeCameraWarningImage() -> UIImage {
+            let size = CGSize(width: 32, height: 30)
+            return UIGraphicsImageRenderer(size: size).image { ctx in
+                let cg = ctx.cgContext
+                let tri = UIBezierPath()
+                tri.move(to: CGPoint(x: 16, y: 3))
+                tri.addLine(to: CGPoint(x: 29, y: 26))
+                tri.addLine(to: CGPoint(x: 3, y: 26))
+                tri.close()
+                cg.saveGState()
+                cg.setShadow(offset: CGSize(width: 0, height: 1), blur: 2.5, color: UIColor.black.withAlphaComponent(0.35).cgColor)
+                UIColor(red: 1.0, green: 0.84, blue: 0.16, alpha: 1).setFill()
+                tri.fill()
+                cg.restoreGState()
+                UIColor(red: 0.88, green: 0.18, blue: 0.16, alpha: 1).setStroke()
+                tri.lineWidth = 2.8
+                tri.lineJoinStyle = .round
+                tri.stroke()
+
+                UIColor(white: 0.1, alpha: 1).setFill()
+                UIBezierPath(roundedRect: CGRect(x: 11, y: 15, width: 10, height: 6.5), cornerRadius: 1.8).fill()
+                UIColor.white.setFill()
+                UIBezierPath(ovalIn: CGRect(x: 14.3, y: 16.6, width: 3.4, height: 3.4)).fill()
+            }
+        }
+
         init(_ parent: MapView) {
             self.parent = parent
         }
@@ -203,6 +262,19 @@ struct MapView: UIViewRepresentable {
             style.addLayer(casing)
             style.addLayer(line)
 
+            // Traffic lights & speed cameras along the active route.
+            style.setImage(Self.makeTrafficLightImage(), forName: "govia-signal-light")
+            style.setImage(Self.makeCameraWarningImage(), forName: "govia-signal-cam")
+            let sigSource = MLNShapeSource(identifier: "govia-signals", shape: nil, options: nil)
+            style.addSource(sigSource)
+            let sigLayer = MLNSymbolStyleLayer(identifier: "govia-signals-layer", source: sigSource)
+            sigLayer.iconImageName = NSExpression(forKeyPath: "icon")
+            sigLayer.iconScale = NSExpression(forConstantValue: 0.88)
+            sigLayer.iconAllowsOverlap = NSExpression(forConstantValue: true)
+            sigLayer.iconIgnoresPlacement = NSExpression(forConstantValue: false)
+            sigLayer.minimumZoomLevel = 13
+            style.addLayer(sigLayer)
+
             // Navigation arrow puck (rotates along route/GPS heading and follows live/simulated movement).
             style.setImage(Self.makeArrowImage(), forName: "govia-arrow")
             let puckSource = MLNShapeSource(identifier: "govia-puck", shape: nil, options: nil)
@@ -241,6 +313,14 @@ struct MapView: UIViewRepresentable {
         }
 
         func sync(_ map: MLNMapView) {
+            // Shift map focal center upward when bottom card / top turn banner are visible so the
+            // navigation arrow puck stays cleanly visible above the bottom sheet.
+            let targetInset = UIEdgeInsets(top: parent.topInset, left: 0, bottom: parent.bottomInset, right: 0)
+            if targetInset != lastContentInset {
+                lastContentInset = targetInset
+                map.setContentInset(targetInset, animated: true)
+            }
+
             // Destination pin.
             if let d = parent.destination {
                 if let pin {
@@ -357,6 +437,23 @@ struct MapView: UIViewRepresentable {
                 } else {
                     lastTrimCoord = nil
                     source.shape = nil
+                }
+            }
+
+            // Traffic lights & speed camera icons along the route.
+            if parent.alertsVersion != shownAlertsVersion,
+               let sigSource = map.style?.source(withIdentifier: "govia-signals") as? MLNShapeSource {
+                shownAlertsVersion = parent.alertsVersion
+                if parent.signals.isEmpty {
+                    sigSource.shape = nil
+                } else {
+                    let feats: [MLNPointFeature] = parent.signals.map { sig in
+                        let f = MLNPointFeature()
+                        f.coordinate = sig.location
+                        f.attributes = ["icon": sig.kind == .speedCamera ? "govia-signal-cam" : "govia-signal-light"]
+                        return f
+                    }
+                    sigSource.shape = MLNShapeCollectionFeature(shapes: feats)
                 }
             }
 
