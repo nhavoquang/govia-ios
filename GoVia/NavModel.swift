@@ -1,6 +1,17 @@
 import CoreLocation
 import Foundation
 
+struct MapSpeedSign: Equatable {
+    var limit: Int
+    var location: CLLocationCoordinate2D
+
+    static func == (a: MapSpeedSign, b: MapSpeedSign) -> Bool {
+        a.limit == b.limit &&
+            a.location.latitude == b.location.latitude &&
+            a.location.longitude == b.location.longitude
+    }
+}
+
 struct UpcomingRoadAlert: Equatable {
     enum Kind: String {
         case speedCamera
@@ -69,8 +80,11 @@ final class NavModel: ObservableObject {
     }
     /// Traffic lights, speed cameras and notable POIs along the current route for the iPhone map & HUD.
     @Published private(set) var mapSignals: [MapSignal] = []
+    @Published private(set) var mapSpeedSigns: [MapSpeedSign] = []
     @Published private(set) var mapPlaces: [MapPlace] = []
     @Published private(set) var mapAlertsVersion = 0
+    /// True once the user taps Start / Send to watch / Phone guidance on iPhone (even without a watch connected).
+    @Published var phoneNavStarted = false
     /// Live iPhone navigation HUD metrics (synced with real GPS, RouteSimulator, and Watch stream).
     @Published private(set) var currentSpeedKmh = 0
     @Published private(set) var currentSpeedLimit = 0
@@ -83,7 +97,7 @@ final class NavModel: ObservableObject {
     private var signalsTask: Task<Void, Never>?
 
     var isPhoneNavActive: Bool {
-        watchNavigating || guidance.isActive || simulator.isActive
+        phoneNavStarted || watchNavigating || guidance.isActive || simulator.isActive
     }
     private var rerouteGate = RerouteGate()
     /// Map detail of the last route; a reroute reuses it if Overpass is slow, so the new route is not delayed.
@@ -624,6 +638,45 @@ final class NavModel: ObservableObject {
         upcomingAlert = best?.alert
     }
 
+    /// Extracts speed-limit sign positions along `watchRoute` whenever the posted limit changes.
+    private static func extractSpeedSigns(from wRoute: WatchRoute) -> [MapSpeedSign] {
+        guard wRoute.route.count >= 2, !wRoute.speeds.isEmpty else { return [] }
+        var cum = [Double](repeating: 0, count: wRoute.route.count)
+        for i in 1..<wRoute.route.count {
+            cum[i] = cum[i - 1] + hypot(Double(wRoute.route[i][0] - wRoute.route[i - 1][0]),
+                                        Double(wRoute.route[i][1] - wRoute.route[i - 1][1]))
+        }
+        let cosLat = max(0.1, cos(wRoute.origin.latitude * .pi / 180))
+        func coordAt(_ distM: Double) -> CLLocationCoordinate2D {
+            var idx = 0
+            while idx + 1 < cum.count && cum[idx + 1] < distM { idx += 1 }
+            let segLen = max(1, cum[min(idx + 1, cum.count - 1)] - cum[idx])
+            let t = max(0, min(1, (distM - cum[idx]) / segLen))
+            let a = wRoute.route[idx]
+            let b = wRoute.route[min(idx + 1, wRoute.route.count - 1)]
+            let x = Double(a[0]) + Double(b[0] - a[0]) * t
+            let y = Double(a[1]) + Double(b[1] - a[1]) * t
+            return CLLocationCoordinate2D(
+                latitude: wRoute.origin.latitude + y / 110_540.0,
+                longitude: wRoute.origin.longitude + x / (cosLat * 111_320.0)
+            )
+        }
+        var signs: [MapSpeedSign] = []
+        var lastLimit = -1
+        var lastDist = -999.0
+        for seg in wRoute.speeds where seg.count >= 3 {
+            let startM = Double(seg[0])
+            let lim = seg[2]
+            guard lim > 0 else { continue }
+            if lim != lastLimit || startM - lastDist >= 1200 {
+                signs.append(MapSpeedSign(limit: lim, location: coordAt(startM)))
+                lastLimit = lim
+                lastDist = startM
+            }
+        }
+        return signs
+    }
+
     private static func bearingDeg(from a: CLLocationCoordinate2D, to b: CLLocationCoordinate2D) -> Double {
         let lat1 = a.latitude * .pi / 180, lat2 = b.latitude * .pi / 180
         let dLon = (b.longitude - a.longitude) * .pi / 180
@@ -651,7 +704,9 @@ final class NavModel: ObservableObject {
         route = nil
         setAlternatives([])
         watchRoute = nil
+        phoneNavStarted = false
         mapSignals = []
+        mapSpeedSigns = []
         mapPlaces = []
         mapAlertsVersion += 1
         activeTurn = nil
@@ -829,6 +884,8 @@ final class NavModel: ObservableObject {
         }
         if !features.roads.isEmpty || !features.water.isEmpty, let full = pack(features) {
             watchRoute = full
+            mapSpeedSigns = Self.extractSpeedSigns(from: full)
+            mapAlertsVersion += 1
         }
         if isReroute, pendingRerouteClassification, let newRoute = watchRoute {
             pendingRerouteClassification = false

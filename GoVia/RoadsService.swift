@@ -711,10 +711,11 @@ struct RoadsService {
             .map { String(format: "%.5f,%.5f", $0.latitude, $0.longitude) }
             .joined(separator: ",")
         let query = """
-        [out:json][timeout:6];
+        [out:json][timeout:12];
         (
-          node["highway"="traffic_signals"](around:35,\(line));
-          node["highway"="speed_camera"](around:45,\(line));
+          node["highway"="traffic_signals"](around:40,\(line));
+          node["highway"="speed_camera"](around:50,\(line));
+          node["enforcement"~"^(maxspeed|traffic_signals)$"](around:50,\(line));
         );
         out body;
         """
@@ -728,7 +729,7 @@ struct RoadsService {
                 request.setValue(HTTP.userAgent, forHTTPHeaderField: "User-Agent")
                 request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
                 request.httpBody = Data(("data=" + encoded).utf8)
-                request.timeoutInterval = 8
+                request.timeoutInterval = 14
                 let (data, response) = try await URLSession.shared.data(for: request)
                 guard (response as? HTTPURLResponse)?.statusCode == 200 else { continue }
                 let parsed = try Self.parse(data)
@@ -785,12 +786,16 @@ struct RoadsService {
         var result = MapFeatures()
         for element in response.elements {
             let tags = element.tags ?? [:]
-            if element.type == "node", let lat = element.lat, let lon = element.lon,
-               let hw = tags["highway"], hw == "traffic_signals" || hw == "speed_camera" {
-                let kind: MapSignal.Kind = hw == "speed_camera" ? .speedCamera : .trafficLight
-                let label = tags["name"] ?? (kind == .speedCamera ? L("Camera phạt nguội", "Speed camera") : L("Đèn giao thông", "Traffic light"))
-                result.signals.append(MapSignal(kind: kind, name: label, location: CLLocationCoordinate2D(latitude: lat, longitude: lon)))
-                continue
+            if element.type == "node", let lat = element.lat, let lon = element.lon {
+                let hw = tags["highway"]
+                let enf = tags["enforcement"]
+                if hw == "traffic_signals" || hw == "speed_camera" || enf == "maxspeed" || enf == "traffic_signals" {
+                    let isCam = hw == "speed_camera" || enf == "maxspeed"
+                    let kind: MapSignal.Kind = isCam ? .speedCamera : .trafficLight
+                    let label = tags["name"] ?? (isCam ? L("Camera phạt nguội", "Speed camera") : L("Đèn giao thông", "Traffic light"))
+                    result.signals.append(MapSignal(kind: kind, name: label, location: CLLocationCoordinate2D(latitude: lat, longitude: lon)))
+                    continue
+                }
             }
             if let kind = placeKind(tags), let name = tags["name"], !name.isEmpty {
                 let point = element.lat.flatMap { lat in element.lon.map { CLLocationCoordinate2D(latitude: lat, longitude: $0) } }

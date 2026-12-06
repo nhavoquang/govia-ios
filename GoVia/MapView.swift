@@ -21,7 +21,9 @@ struct MapView: UIViewRepresentable {
     var liveLocation: CLLocation? = nil
     var effectiveHeading: Double? = nil
     var isFollowingUser: Bool = false
+    var isNavigating: Bool = false
     var signals: [MapSignal] = []
+    var speedSigns: [MapSpeedSign] = []
     var alertsVersion: Int = 0
     var topInset: CGFloat = 0
     var bottomInset: CGFloat = 0
@@ -77,6 +79,8 @@ struct MapView: UIViewRepresentable {
         private var lastCameraCoord: CLLocationCoordinate2D?
         private var shownAlertsVersion = -1
         private var lastContentInset: UIEdgeInsets = .zero
+        private var wasNavigating = false
+        private var registeredSpeedIcons: Set<Int> = []
 
         private static func angleDiff(_ a: Double, _ b: Double) -> Double {
             var d = abs(a - b).truncatingRemainder(dividingBy: 360)
@@ -145,56 +149,118 @@ struct MapView: UIViewRepresentable {
             }
         }
 
+        /// Draws the angled callout leader line from bottom-left road anchor `(5, 47)` to `(40, 22)`.
+        private static func drawLeaderLine(in cg: CGContext) {
+            let line = UIBezierPath()
+            line.move(to: CGPoint(x: 5, y: 47))
+            line.addLine(to: CGPoint(x: 24, y: 24))
+            line.addLine(to: CGPoint(x: 40, y: 24))
+
+            cg.saveGState()
+            cg.setShadow(offset: CGSize(width: 0, height: 1), blur: 3, color: UIColor.black.withAlphaComponent(0.42).cgColor)
+            UIColor(red: 1.0, green: 0.45, blue: 0.62, alpha: 0.95).setStroke()
+            line.lineWidth = 4.2
+            line.lineCapStyle = .round
+            line.lineJoinStyle = .round
+            line.stroke()
+            cg.restoreGState()
+
+            UIColor.white.setStroke()
+            line.lineWidth = 2.0
+            line.lineCapStyle = .round
+            line.lineJoinStyle = .round
+            line.stroke()
+
+            // Anchor dot on the road centerline
+            UIColor.white.setFill()
+            UIBezierPath(ovalIn: CGRect(x: 1, y: 43, width: 8, height: 8)).fill()
+            UIColor(red: 1.0, green: 0.42, blue: 0.20, alpha: 1).setFill()
+            UIBezierPath(ovalIn: CGRect(x: 2.5, y: 44.5, width: 5, height: 5)).fill()
+        }
+
         private static func makeTrafficLightImage() -> UIImage {
-            let size = CGSize(width: 24, height: 36)
+            let size = CGSize(width: 78, height: 52)
             return UIGraphicsImageRenderer(size: size).image { ctx in
                 let cg = ctx.cgContext
-                let body = UIBezierPath(roundedRect: CGRect(x: 3, y: 2, width: 18, height: 32), cornerRadius: 7)
-                cg.saveGState()
-                cg.setShadow(offset: CGSize(width: 0, height: 1), blur: 2.5, color: UIColor.black.withAlphaComponent(0.4).cgColor)
-                UIColor(white: 0.12, alpha: 1).setFill()
-                body.fill()
-                cg.restoreGState()
-                UIColor.white.setStroke()
-                body.lineWidth = 2
-                body.stroke()
+                drawLeaderLine(in: cg)
 
-                let colors: [UIColor] = [
-                    UIColor(red: 1.0, green: 0.25, blue: 0.22, alpha: 1),
-                    UIColor(red: 1.0, green: 0.80, blue: 0.05, alpha: 1),
-                    UIColor(red: 0.15, green: 0.85, blue: 0.42, alpha: 1)
-                ]
-                for (idx, col) in colors.enumerated() {
-                    col.setFill()
-                    let r = CGRect(x: 8.5, y: 6.0 + CGFloat(idx) * 8.5, width: 7, height: 7)
-                    UIBezierPath(ovalIn: r).fill()
+                let tri = UIBezierPath()
+                tri.move(to: CGPoint(x: 57, y: 4))
+                tri.addLine(to: CGPoint(x: 74, y: 34))
+                tri.addLine(to: CGPoint(x: 40, y: 34))
+                tri.close()
+                cg.saveGState()
+                cg.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 3, color: UIColor.black.withAlphaComponent(0.35).cgColor)
+                UIColor(red: 1.0, green: 0.86, blue: 0.18, alpha: 1).setFill()
+                tri.fill()
+                cg.restoreGState()
+                UIColor(red: 0.88, green: 0.16, blue: 0.14, alpha: 1).setStroke()
+                tri.lineWidth = 3.0
+                tri.lineJoinStyle = .round
+                tri.stroke()
+
+                // 3-lamp traffic light inside warning triangle
+                let box = UIBezierPath(roundedRect: CGRect(x: 53.5, y: 14, width: 7, height: 16), cornerRadius: 2.5)
+                UIColor(white: 0.12, alpha: 1).setFill()
+                box.fill()
+                let lamps: [UIColor] = [.systemRed, .systemYellow, .systemGreen]
+                for (i, c) in lamps.enumerated() {
+                    c.setFill()
+                    UIBezierPath(ovalIn: CGRect(x: 55.2, y: 15.5 + CGFloat(i) * 4.6, width: 3.6, height: 3.6)).fill()
                 }
             }
         }
 
         private static func makeCameraWarningImage() -> UIImage {
-            let size = CGSize(width: 32, height: 30)
+            let size = CGSize(width: 78, height: 52)
             return UIGraphicsImageRenderer(size: size).image { ctx in
                 let cg = ctx.cgContext
+                drawLeaderLine(in: cg)
+
                 let tri = UIBezierPath()
-                tri.move(to: CGPoint(x: 16, y: 3))
-                tri.addLine(to: CGPoint(x: 29, y: 26))
-                tri.addLine(to: CGPoint(x: 3, y: 26))
+                tri.move(to: CGPoint(x: 57, y: 4))
+                tri.addLine(to: CGPoint(x: 74, y: 34))
+                tri.addLine(to: CGPoint(x: 40, y: 34))
                 tri.close()
                 cg.saveGState()
-                cg.setShadow(offset: CGSize(width: 0, height: 1), blur: 2.5, color: UIColor.black.withAlphaComponent(0.35).cgColor)
-                UIColor(red: 1.0, green: 0.84, blue: 0.16, alpha: 1).setFill()
+                cg.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 3, color: UIColor.black.withAlphaComponent(0.35).cgColor)
+                UIColor(red: 1.0, green: 0.86, blue: 0.18, alpha: 1).setFill()
                 tri.fill()
                 cg.restoreGState()
-                UIColor(red: 0.88, green: 0.18, blue: 0.16, alpha: 1).setStroke()
-                tri.lineWidth = 2.8
+                UIColor(red: 0.88, green: 0.16, blue: 0.14, alpha: 1).setStroke()
+                tri.lineWidth = 3.0
                 tri.lineJoinStyle = .round
                 tri.stroke()
 
                 UIColor(white: 0.1, alpha: 1).setFill()
-                UIBezierPath(roundedRect: CGRect(x: 11, y: 15, width: 10, height: 6.5), cornerRadius: 1.8).fill()
+                UIBezierPath(roundedRect: CGRect(x: 51, y: 20, width: 12, height: 8), cornerRadius: 2).fill()
                 UIColor.white.setFill()
-                UIBezierPath(ovalIn: CGRect(x: 14.3, y: 16.6, width: 3.4, height: 3.4)).fill()
+                UIBezierPath(ovalIn: CGRect(x: 55, y: 22, width: 4, height: 4)).fill()
+            }
+        }
+
+        private static func makeSpeedSignCalloutImage(limit: Int) -> UIImage {
+            let size = CGSize(width: 78, height: 52)
+            return UIGraphicsImageRenderer(size: size).image { ctx in
+                let cg = ctx.cgContext
+                drawLeaderLine(in: cg)
+
+                let circleRect = CGRect(x: 41, y: 8, width: 32, height: 32)
+                let circle = UIBezierPath(ovalIn: circleRect)
+                cg.saveGState()
+                cg.setShadow(offset: CGSize(width: 0, height: 1.5), blur: 3, color: UIColor.black.withAlphaComponent(0.35).cgColor)
+                UIColor.white.setFill()
+                circle.fill()
+                cg.restoreGState()
+                UIColor(red: 0.88, green: 0.14, blue: 0.14, alpha: 1).setStroke()
+                circle.lineWidth = 3.5
+                circle.stroke()
+
+                let text = "\(limit)" as NSString
+                let font = UIFont.systemFont(ofSize: limit >= 100 ? 11 : 13, weight: .heavy)
+                let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.black]
+                let tSize = text.size(withAttributes: attrs)
+                text.draw(at: CGPoint(x: circleRect.midX - tSize.width / 2, y: circleRect.midY - tSize.height / 2), withAttributes: attrs)
             }
         }
 
@@ -269,10 +335,11 @@ struct MapView: UIViewRepresentable {
             style.addSource(sigSource)
             let sigLayer = MLNSymbolStyleLayer(identifier: "govia-signals-layer", source: sigSource)
             sigLayer.iconImageName = NSExpression(forKeyPath: "icon")
-            sigLayer.iconScale = NSExpression(forConstantValue: 0.88)
+            sigLayer.iconAnchor = NSExpression(forConstantValue: "bottom-left")
+            sigLayer.iconScale = NSExpression(forConstantValue: 0.92)
             sigLayer.iconAllowsOverlap = NSExpression(forConstantValue: true)
             sigLayer.iconIgnoresPlacement = NSExpression(forConstantValue: false)
-            sigLayer.minimumZoomLevel = 13
+            sigLayer.minimumZoomLevel = 12.5
             style.addLayer(sigLayer)
 
             // Navigation arrow puck (rotates along route/GPS heading and follows live/simulated movement).
@@ -337,12 +404,25 @@ struct MapView: UIViewRepresentable {
                 pin = nil
             }
 
-            let forceRecenter = parent.recenterToken != shownRecenter
+            let startedNav = parent.isNavigating && !wasNavigating
+            if !parent.isNavigating && wasNavigating && map.camera.pitch > 1 {
+                if let cam = map.camera.copy() as? MLNMapCamera {
+                    cam.pitch = 0
+                    map.setCamera(cam, withDuration: 0.35, animationTimingFunction: CAMediaTimingFunction(name: .easeOut))
+                }
+            }
+            wasNavigating = parent.isNavigating
+
+            let forceRecenter = parent.recenterToken != shownRecenter || startedNav
             if forceRecenter {
                 shownRecenter = parent.recenterToken
                 if let c = parent.liveLocation?.coordinate ?? parent.userLocation {
                     let h = parent.effectiveHeading ?? map.camera.heading
-                    map.setCenter(c, zoomLevel: max(map.zoomLevel, 16), direction: h, animated: true)
+                    let pitch: CGFloat = parent.isNavigating ? 52 : 0
+                    let alt: CLLocationDistance = parent.isNavigating ? 380 : max(350, map.camera.altitude)
+                    let cam = MLNMapCamera(lookingAtCenter: c, altitude: alt, pitch: pitch, heading: h)
+                    map.setCamera(cam, withDuration: 0.45,
+                                  animationTimingFunction: CAMediaTimingFunction(name: .easeOut))
                     lastCameraAt = Date()
                     lastCameraHeading = h
                     lastCameraCoord = c
@@ -356,11 +436,16 @@ struct MapView: UIViewRepresentable {
                         .distance(from: CLLocation(latitude: loc.coordinate.latitude, longitude: loc.coordinate.longitude))
                 } ?? 999
                 let hDiff = lastCameraHeading < 0 ? 999 : Self.angleDiff(h, lastCameraHeading)
-                if now.timeIntervalSince(lastCameraAt) >= 0.22 && (moved >= 2.0 || hDiff >= 3.0) {
+                let needTilt = parent.isNavigating && abs(map.camera.pitch - 52) > 4
+                if (now.timeIntervalSince(lastCameraAt) >= 0.22 && (moved >= 2.0 || hDiff >= 3.0)) || needTilt {
                     if let cam = map.camera.copy() as? MLNMapCamera {
                         cam.centerCoordinate = loc.coordinate
                         cam.heading = h
-                        map.setCamera(cam, withDuration: 0.25,
+                        if parent.isNavigating {
+                            cam.pitch = 52
+                            if cam.altitude > 650 { cam.altitude = 420 }
+                        }
+                        map.setCamera(cam, withDuration: 0.28,
                                       animationTimingFunction: CAMediaTimingFunction(name: .easeOut))
                     }
                     lastCameraAt = now
@@ -440,21 +525,29 @@ struct MapView: UIViewRepresentable {
                 }
             }
 
-            // Traffic lights & speed camera icons along the route.
+            // Traffic lights, speed cameras & speed-limit callout signs along the route.
             if parent.alertsVersion != shownAlertsVersion,
-               let sigSource = map.style?.source(withIdentifier: "govia-signals") as? MLNShapeSource {
+               let style = map.style,
+               let sigSource = style.source(withIdentifier: "govia-signals") as? MLNShapeSource {
                 shownAlertsVersion = parent.alertsVersion
-                if parent.signals.isEmpty {
-                    sigSource.shape = nil
-                } else {
-                    let feats: [MLNPointFeature] = parent.signals.map { sig in
-                        let f = MLNPointFeature()
-                        f.coordinate = sig.location
-                        f.attributes = ["icon": sig.kind == .speedCamera ? "govia-signal-cam" : "govia-signal-light"]
-                        return f
-                    }
-                    sigSource.shape = MLNShapeCollectionFeature(shapes: feats)
+                var feats: [MLNPointFeature] = parent.signals.map { sig in
+                    let f = MLNPointFeature()
+                    f.coordinate = sig.location
+                    f.attributes = ["icon": sig.kind == .speedCamera ? "govia-signal-cam" : "govia-signal-light"]
+                    return f
                 }
+                for sp in parent.speedSigns {
+                    let name = "govia-spd-\(sp.limit)"
+                    if !registeredSpeedIcons.contains(sp.limit) {
+                        style.setImage(Self.makeSpeedSignCalloutImage(limit: sp.limit), forName: name)
+                        registeredSpeedIcons.insert(sp.limit)
+                    }
+                    let f = MLNPointFeature()
+                    f.coordinate = sp.location
+                    f.attributes = ["icon": name]
+                    feats.append(f)
+                }
+                sigSource.shape = feats.isEmpty ? nil : MLNShapeCollectionFeature(shapes: feats)
             }
 
             // Fit the camera when a new set of routes arrives (all of them, so every choice is

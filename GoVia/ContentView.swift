@@ -228,7 +228,9 @@ struct MapScreen: View {
                     liveLocation: nav.lastLiveLocation ?? location.location,
                     effectiveHeading: effectiveHeading,
                     isFollowingUser: isFollowingUser,
+                    isNavigating: nav.isPhoneNavActive,
                     signals: nav.mapSignals,
+                    speedSigns: nav.mapSpeedSigns,
                     alertsVersion: nav.mapAlertsVersion,
                     topInset: mapTopInset,
                     bottomInset: mapBottomInset,
@@ -546,6 +548,10 @@ struct MapScreen: View {
 
                 Button {
                     nav.sendToWatch()
+                    nav.phoneNavStarted = true
+                    if let loc = nav.lastLiveLocation ?? location.location {
+                        nav.updatePhoneHud(at: loc)
+                    }
                     withAnimation(.spring(response: 0.35, dampingFraction: 0.84)) {
                         isFollowingUser = true
                         cardCollapsed = true
@@ -564,6 +570,10 @@ struct MapScreen: View {
                                         canStart: nav.route != nil && !nav.isRouting,
                                         start: {
                                             nav.startPhoneGuidance()
+                                            nav.phoneNavStarted = true
+                                            if let loc = nav.lastLiveLocation ?? location.location {
+                                                nav.updatePhoneHud(at: loc)
+                                            }
                                             withAnimation(.spring(response: 0.35, dampingFraction: 0.84)) {
                                                 isFollowingUser = true
                                                 cardCollapsed = true
