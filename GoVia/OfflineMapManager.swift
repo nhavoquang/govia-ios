@@ -112,8 +112,8 @@ final class OfflineMapManager: NSObject, ObservableObject {
             let (data, response) = try await URLSession.shared.data(for: req)
             if let http = response as? HTTPURLResponse, http.statusCode != 200 {
                 throw NSError(domain: "OfflineMap", code: http.statusCode,
-                              userInfo: [NSLocalizedDescriptionKey: L("Chưa có gói bản đồ offline trên máy chủ (HTTP \(http.statusCode)). Hãy chạy workflow Build Vietnam Offline Valhalla Tiles trên GitHub trước.",
-                                                                      "Offline map package not published yet (HTTP \(http.statusCode)). Run the Build Vietnam Offline Valhalla Tiles GitHub workflow first.")])
+                              userInfo: [NSLocalizedDescriptionKey: L("Dữ liệu bản đồ đang được chuẩn bị trên máy chủ. Vui lòng thử lại sau ít phút.",
+                                                                      "Offline map data is being prepared. Please try again in a few minutes.")])
             }
             let manifest = try JSONDecoder().decode(Manifest.self, from: data)
             availableManifest = manifest
@@ -139,7 +139,7 @@ final class OfflineMapManager: NSObject, ObservableObject {
             }
             guard let manifest = availableManifest, let url = URL(string: manifest.url) else {
                 if case .failed = state { return }
-                state = .failed(L("Không lấy được liên kết tải bản đồ offline.", "Could not get offline map download link."))
+                state = .failed(L("Không thể kết nối để tải bản đồ. Vui lòng kiểm tra mạng và thử lại.", "Unable to connect to download the map. Please check your connection and try again."))
                 return
             }
             state = .downloading(progress: 0, written: 0, total: manifest.sizeBytes)

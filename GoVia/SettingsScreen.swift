@@ -387,8 +387,8 @@ private struct OfflineMapSection: View {
                 HStack(spacing: 12) {
                     IconTile(symbol: "arrow.down.circle.fill", color: Theme.teal)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L("Tìm đường Offline (Việt Nam)", "Offline routing (Vietnam)"))
-                        Text(L("Hỗ trợ Xe máy né cao tốc, reroute < 50ms không cần 4G", "True motorbike profile, < 50ms reroute without 4G"))
+                        Text(L("Dẫn đường không cần mạng", "Offline navigation"))
+                        Text(L("Hỗ trợ xe máy tránh cao tốc, tính lại đường nhanh không tốn 4G", "Motorbike-friendly routing & instant recalculation without mobile data"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -398,14 +398,14 @@ private struct OfflineMapSection: View {
             case .notInstalled:
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L("Chưa tải dữ liệu Việt Nam", "Vietnam package not downloaded"))
+                        Text(L("Bản đồ Việt Nam", "Vietnam map"))
                             .font(.subheadline)
                         if let m = manager.availableManifest {
-                            Text(L("Phiên bản \(m.version) · \(OfflineMapManager.formatBytes(m.sizeBytes))",
-                                   "Version \(m.version) · \(OfflineMapManager.formatBytes(m.sizeBytes))"))
+                            Text(L("Cập nhật \(m.version) · \(OfflineMapManager.formatBytes(m.sizeBytes))",
+                                   "Updated \(m.version) · \(OfflineMapManager.formatBytes(m.sizeBytes))"))
                                 .font(.caption).foregroundStyle(.secondary)
                         } else {
-                            Text(L("Tải 1 lần duy nhất từ GitHub Releases", "One-time download from GitHub Releases"))
+                            Text(L("Tải 1 lần duy nhất để dùng khi không có mạng", "Download once for offline use anywhere in Vietnam"))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
@@ -420,7 +420,7 @@ private struct OfflineMapSection: View {
             case .checking:
                 HStack(spacing: 10) {
                     ProgressView()
-                    Text(L("Đang kiểm tra gói bản đồ Việt Nam…", "Checking Vietnam map package…"))
+                    Text(L("Đang kiểm tra dữ liệu bản đồ…", "Checking map data…"))
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
 
@@ -448,7 +448,7 @@ private struct OfflineMapSection: View {
                     HStack(spacing: 8) {
                         Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(L("Đã sẵn sàng toàn quốc Việt Nam", "Vietnam offline map ready"))
+                            Text(L("Đã tải bản đồ Việt Nam", "Vietnam map downloaded"))
                                 .font(.subheadline.weight(.medium))
                             Text(L("Phiên bản \(version) · \(OfflineMapManager.formatBytes(sizeBytes))",
                                    "Version \(version) · \(OfflineMapManager.formatBytes(sizeBytes))"))
@@ -492,10 +492,10 @@ private struct OfflineMapSection: View {
                 .padding(.vertical, 4)
             }
         } header: {
-            Text(L("Bản đồ dẫn đường Offline", "Offline routing map"))
+            Text(L("Bản đồ ngoại tuyến", "Offline map"))
         } footer: {
-            Text(L("Khi đã tải, GoVia tự dùng lõi Valhalla ngay trên iPhone (nhanh < 50ms, hỗ trợ Xe máy, không tốn 4G). Nếu chưa tải, app tự động dùng máy chủ trực tuyến.",
-                   "When downloaded, GoVia routes locally with Valhalla on your iPhone (< 50ms, motorbike support, no mobile data). Otherwise it falls back to online routing."))
+            Text(L("Khi đã tải về máy, GoVia tự tìm đường ngay trên iPhone mà không cần mạng 4G và hỗ trợ lộ trình riêng cho xe máy. Nếu chưa tải, ứng dụng sẽ tìm đường trực tuyến như bình thường.",
+                   "Once downloaded, GoVia calculates routes directly on your iPhone with no mobile data required and dedicated motorbike routing. Otherwise it uses online routing automatically."))
         }
         .tint(Theme.teal)
     }
