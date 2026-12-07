@@ -7,6 +7,7 @@ struct SettingsScreen: View {
     @ObservedObject var nav: NavModel
     @ObservedObject var location: LocationManager
     @ObservedObject var link: HuaweiWatchLink
+    @ObservedObject private var proStore = ProStore.shared
     @Binding var defaultMode: String
 
     @Environment(\.scenePhase) private var scenePhase
@@ -24,6 +25,7 @@ struct SettingsScreen: View {
     var body: some View {
         NavigationStack {
             List {
+                proSection
                 watchSection
                 OfflineMapSection(manager: OfflineMapManager.shared)
                 languageSection
@@ -45,6 +47,57 @@ struct SettingsScreen: View {
     }
 
     // MARK: Sections
+
+    private var proSection: some View {
+        Section {
+            Button {
+                proStore.showPaywall = true
+            } label: {
+                HStack(spacing: 14) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Theme.gradient)
+                            .frame(width: 44, height: 44)
+                        Image(systemName: proStore.isLifetime ? "checkmark.seal.fill" : "crown.fill")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("GoVia Pro")
+                            .font(.headline)
+                            .foregroundStyle(.primary)
+                        Text(proSubtitle)
+                            .font(.caption)
+                            .foregroundStyle(proStore.isLifetime || proStore.isTrialActive ? Theme.teal : .secondary)
+                    }
+                    Spacer(minLength: 0)
+                    if !proStore.isLifetime {
+                        Text(proStore.priceText)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Theme.teal)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .padding(.vertical, 4)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private var proSubtitle: String {
+        if proStore.isLifetime {
+            return L("Đã mở khóa trọn đời", "Lifetime unlocked")
+        }
+        if proStore.isTrialActive {
+            return L("Đang dùng thử miễn phí · còn \(proStore.trialDaysLeft) ngày", "Free trial · \(proStore.trialDaysLeft) day(s) left")
+        }
+        if proStore.canStartTrial {
+            return L("Dùng thử 7 ngày miễn phí · Trọn đời \(proStore.priceText)", "7-day free trial · Lifetime \(proStore.priceText)")
+        }
+        return L("Mở khóa gửi lộ trình lên đồng hồ trọn đời", "Unlock unlimited watch sync for life")
+    }
 
     private var watchSection: some View {
         let state = WatchState(link: link)

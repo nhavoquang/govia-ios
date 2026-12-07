@@ -7,10 +7,12 @@ enum AppTab: Hashable { case map, watch, settings }
 struct ContentView: View {
     @StateObject private var location = LocationManager()
     @StateObject private var nav = NavModel()
+    @ObservedObject private var proStore = ProStore.shared
     @State private var tab: AppTab = .map
     @State private var keyboardUp = false
     @AppStorage("defaultMode") private var defaultMode = TravelMode.moto.rawValue
     @AppStorage("routeSimEnabled") private var routeSimEnabled = false
+    @AppStorage("onboardingDone") private var onboardingDone = false
     /// Cài đặt > Ngôn ngữ. Changing it rebuilds the screens (the route and models are kept).
     @AppStorage(L10n.key) private var appLanguage = "system"
 
@@ -59,6 +61,17 @@ struct ContentView: View {
                 // Huawei Health returns here after the user authorizes GoVia.
                 nav.watchLink.handleOpenURL(url)
             }
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { !onboardingDone },
+            set: { if !$0 { onboardingDone = true } }
+        )) {
+            OnboardingFlowView {
+                onboardingDone = true
+            }
+        }
+        .sheet(isPresented: $proStore.showPaywall) {
+            ProPaywallView(isModal: true)
         }
     }
 

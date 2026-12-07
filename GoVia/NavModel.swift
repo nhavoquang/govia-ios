@@ -969,6 +969,10 @@ final class NavModel: ObservableObject {
 
     func sendToWatch() {
         guard let watchRoute else { return }
+        guard ProStore.shared.hasProAccess else {
+            ProStore.shared.showPaywall = true
+            return
+        }
         // Roads for the watch map are still loading: send as soon as they are here.
         if mapPending {
             sendWhenMapReady = true
