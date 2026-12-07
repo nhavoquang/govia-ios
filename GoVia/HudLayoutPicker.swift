@@ -109,6 +109,7 @@ struct HudLayoutPicker: View {
                     onCommit()
                 }
                 .font(.caption.weight(.semibold))
+                .buttonStyle(.borderless)
             }
         }
         .padding(.vertical, 6)
