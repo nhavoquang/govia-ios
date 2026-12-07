@@ -37,7 +37,7 @@ struct ContentView: View {
 
             if !keyboardUp {
                 FloatingTabBar(tab: $tab, link: nav.watchLink)
-                    .padding(.bottom, 4)
+                    .padding(.bottom, -12)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }

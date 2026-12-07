@@ -30,6 +30,7 @@ struct SettingsScreen: View {
                 watchSection
                 OfflineMapSection(manager: OfflineMapManager.shared)
                 languageSection
+                gameMode25DSection
                 WatchSettingsSection(settings: nav.watchSettings, nav: nav)
                 navigationSection
                 permissionsSection
@@ -149,6 +150,28 @@ struct SettingsScreen: View {
             Text(L("Áp dụng cho app iPhone và cả app trên đồng hồ (gửi kèm lộ trình).",
                    "Used by the iPhone app and the watch app (sent with the route)."))
         }
+    }
+
+    private var gameMode25DSection: some View {
+        Section {
+            Toggle(isOn: $nav.watchSettings.gameMode25D) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "car.rear.road.lane", color: Theme.teal)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L("Chế độ 2.5D trên đồng hồ", "2.5D Cockpit Mode"))
+                            .font(.body.weight(.semibold))
+                        Text(L("Đường cong phối cảnh mượt mà, tên đường đang đi & tiết kiệm pin AMOLED",
+                               "Smooth curved 2.5D road view, active street name & AMOLED battery savings"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .onChange(of: nav.watchSettings.gameMode25D) { _ in nav.syncWatchSettingsNow() }
+        } header: {
+            Text(L("Giao diện 2.5D", "2.5D View"))
+        }
+        .tint(Theme.teal)
     }
 
     private var navigationSection: some View {
@@ -387,17 +410,6 @@ struct WatchSettingsSection: View {
                 }
                 .onChange(of: settings.showZoomCtrl) { _ in nav.syncWatchSettingsNow() }
             }
-            Toggle(isOn: $settings.gameMode25D) {
-                HStack(spacing: 12) {
-                    IconTile(symbol: "car.rear.road.lane", color: Theme.teal)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(L("Chế độ 2.5D (Góc nhìn Game)", "2.5D Cockpit Mode"))
-                        Text(L("Hiển thị đường phối cảnh 2.5D trên nền đen tiết kiệm pin", "Perspective 2.5D road view on deep black AMOLED background"))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .onChange(of: settings.gameMode25D) { _ in nav.syncWatchSettingsNow() }
             Toggle(isOn: $settings.showStreetNames) {
                 HStack(spacing: 12) {
                     IconTile(symbol: "signpost.right.fill", color: .teal)
@@ -459,6 +471,14 @@ struct WatchSettingsSection: View {
 /// Offline Vietnam regional map manager (North, Central & Highlands, South).
 private struct OfflineMapSection: View {
     @ObservedObject var manager: OfflineMapManager
+    @State private var expanded = false
+
+    private var installedCount: Int {
+        OfflineMapManager.RegionID.allCases.filter {
+            if case .installed = manager.state(for: $0) { return true }
+            return false
+        }.count
+    }
 
     var body: some View {
         Section {
@@ -466,21 +486,45 @@ private struct OfflineMapSection: View {
                 HStack(spacing: 12) {
                     IconTile(symbol: "arrow.down.circle.fill", color: Theme.teal)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(L("Dẫn đường không cần mạng", "Offline navigation"))
-                        Text(L("Hỗ trợ xe máy tránh cao tốc, tính lại đường nhanh không tốn 4G", "Motorbike-friendly routing & instant recalculation without mobile data"))
+                        Text(L("Tối ưu tìm đường Việt Nam & Offline", "Vietnam & Offline routing"))
+                        Text(L("Tối ưu tuyến xe máy tránh cao tốc tại Việt Nam, tìm đường cực nhanh cả khi không có mạng 4G",
+                               "Optimized motorbike routing in Vietnam without highways, works fast even offline"))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
 
-            ForEach(OfflineMapManager.RegionID.allCases) { region in
-                regionRow(region)
+            Button {
+                withAnimation(.easeInOut(duration: 0.22)) {
+                    expanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Text(L("Chọn khu vực tải về (3 miền)", "Download regions (3 areas)"))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    if installedCount > 0 {
+                        StatusPill(text: "\(installedCount)/3", color: Theme.teal)
+                    }
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                ForEach(OfflineMapManager.RegionID.allCases) { region in
+                    regionRow(region)
+                }
             }
         } header: {
-            Text(L("Bản đồ ngoại tuyến (3 miền)", "Offline maps (by region)"))
+            Text(L("Bản đồ Việt Nam ngoại tuyến", "Offline Vietnam Maps"))
         } footer: {
-            Text(L("Chỉ cần tải khu vực bạn thường di chuyển để tiết kiệm bộ nhớ. Nếu đi qua vùng chưa tải, ứng dụng sẽ tự động tìm đường trực tuyến.",
-                   "Download only the regions you travel in to save storage. Routes outside downloaded regions automatically use online routing."))
+            Text(L("Gói dữ liệu được tối ưu riêng cho đường phố & hẻm xe máy tại Việt Nam, hỗ trợ tìm đường ngay cả khi mất sóng 4G. Nếu đi qua vùng chưa tải, app tự động chuyển sang tìm đường trực tuyến.",
+                   "Optimized for Vietnam streets and motorbike routes, working even without cellular signal. Routes outside downloaded regions automatically use online routing."))
         }
         .tint(Theme.teal)
         .task {

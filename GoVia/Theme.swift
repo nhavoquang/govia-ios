@@ -7,7 +7,7 @@ enum Theme {
     static let gradient = LinearGradient(colors: [teal, deep], startPoint: .topLeading, endPoint: .bottomTrailing)
 
     /// Height of the floating tab bar plus its margin; scroll views leave this much room at the bottom.
-    static let tabBarClearance: CGFloat = 96
+    static let tabBarClearance: CGFloat = 82
 }
 
 /// Big filled call to action with the GoVia gradient.
