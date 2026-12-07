@@ -10,7 +10,7 @@ import SwiftUI
 final class ProStore: ObservableObject {
     static let shared = ProStore()
 
-    /// Non-Consumable IAP product ID configured in App Store Connect (69.000đ / $2.99).
+    /// Non-Consumable IAP product ID configured in App Store Connect (59.000₫).
     static let lifetimeProductID = "com.nhavo.govia.pro.lifetime"
     private static let trialDurationSeconds: TimeInterval = 7 * 24 * 60 * 60
     private static let kcService = "com.nhavo.govia.pro.v1"
@@ -68,7 +68,7 @@ final class ProStore: ObservableObject {
     }
 
     var priceText: String {
-        product?.displayPrice ?? "69.000đ"
+        product?.displayPrice ?? "59.000₫"
     }
 
     // MARK: - Actions
