@@ -30,7 +30,7 @@ struct SettingsScreen: View {
                 watchSection
                 OfflineMapSection(manager: OfflineMapManager.shared)
                 languageSection
-                gameMode25DSection
+                GameMode25DSection(settings: nav.watchSettings, nav: nav)
                 WatchSettingsSection(settings: nav.watchSettings, nav: nav)
                 navigationSection
                 permissionsSection
@@ -150,28 +150,6 @@ struct SettingsScreen: View {
             Text(L("Áp dụng cho app iPhone và cả app trên đồng hồ (gửi kèm lộ trình).",
                    "Used by the iPhone app and the watch app (sent with the route)."))
         }
-    }
-
-    private var gameMode25DSection: some View {
-        Section {
-            Toggle(isOn: $nav.watchSettings.gameMode25D) {
-                HStack(spacing: 12) {
-                    IconTile(symbol: "car.rear.road.lane", color: Theme.teal)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(L("Chế độ 2.5D trên đồng hồ", "2.5D Cockpit Mode"))
-                            .font(.body.weight(.semibold))
-                        Text(L("Đường cong phối cảnh mượt mà, tên đường đang đi & tiết kiệm pin AMOLED",
-                               "Smooth curved 2.5D road view, active street name & AMOLED battery savings"))
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            .onChange(of: nav.watchSettings.gameMode25D) { _ in nav.syncWatchSettingsNow() }
-        } header: {
-            Text(L("Giao diện 2.5D", "2.5D View"))
-        }
-        .tint(Theme.teal)
     }
 
     private var navigationSection: some View {
@@ -344,6 +322,34 @@ struct SettingsScreen: View {
             let status = settings.authorizationStatus
             DispatchQueue.main.async { notificationStatus = status }
         }
+    }
+}
+
+/// Standalone card for toggling the 2.5D Cockpit Mode on the watch.
+private struct GameMode25DSection: View {
+    @ObservedObject var settings: WatchSettings
+    @ObservedObject var nav: NavModel
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $settings.gameMode25D) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "car.rear.road.lane", color: Theme.teal)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L("Chế độ 2.5D trên đồng hồ", "2.5D Cockpit Mode"))
+                            .font(.body.weight(.semibold))
+                        Text(L("Đường cong phối cảnh mượt mà, tên đường đang đi & tiết kiệm pin AMOLED",
+                               "Smooth curved 2.5D road view, active street name & AMOLED battery savings"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .onChange(of: settings.gameMode25D) { _ in nav.syncWatchSettingsNow() }
+        } header: {
+            Text(L("Giao diện 2.5D", "2.5D View"))
+        }
+        .tint(Theme.teal)
     }
 }
 

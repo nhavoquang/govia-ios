@@ -3,7 +3,7 @@ import Foundation
 
 /// Offline Vietnamese & English voice turn-by-turn announcements via AVSpeechSynthesizer.
 /// Ducks background music (Spotify, Apple Music, etc.) cleanly over Bluetooth headsets & CarPlay.
-final class VoiceGuidance: NSObject, AVSpeechSynthesizerDelegate {
+final class VoiceGuidance: NSObject, AVSpeechSynthesizerDelegate, @unchecked Sendable {
     static let shared = VoiceGuidance()
     static let enabledKey = "voiceGuidanceEnabled"
 
