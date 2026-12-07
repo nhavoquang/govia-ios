@@ -206,6 +206,36 @@ private struct WatchOnboardingStep: View {
                     }
                     .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(white: 0.11)))
 
+                    if selected == "huawei" {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Label(L("Mẹo kết nối nhanh lần đầu", "Quick first-time connect tips"), systemImage: "lightbulb.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Theme.teal)
+
+                            tipLine("1", L(
+                                "Cài GoVia trên đồng hồ qua mục AppGallery trong ứng dụng Huawei Health.",
+                                "Install GoVia on your watch via AppGallery inside the Huawei Health app."
+                            ))
+                            tipLine("2", L(
+                                "Mở sẵn Huawei Health chạy nền (thấy đồng hồ đã kết nối) trước khi bấm Kết nối trong GoVia.",
+                                "Open Huawei Health first so it stays running in the background before tapping Connect in GoVia."
+                            ))
+                            tipLine("3", L(
+                                "Nếu lần đầu chuyển sang Huawei Health thấy màn hình đen hoặc chưa hiện trang cấp quyền, chỉ cần quay lại GoVia bấm Kết nối lại 1–2 lần là thành công.",
+                                "If Huawei Health opens to a blank/black screen on the first try, simply return to GoVia and tap Connect 1–2 more times."
+                            ))
+                        }
+                        .padding(16)
+                        .background(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(Theme.teal.opacity(0.10))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                        .stroke(Theme.teal.opacity(0.28), lineWidth: 1)
+                                )
+                        )
+                    }
+
                     Text(L("Bạn có thể thay đổi bất cứ lúc nào trong tab Đồng hồ.", "You can change this any time in the Watch tab."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -265,6 +295,20 @@ private struct WatchOnboardingStep: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+
+    private func tipLine(_ num: String, _ text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(num)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.white)
+                .frame(width: 20, height: 20)
+                .background(Circle().fill(Theme.teal))
+            Text(text)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }
 

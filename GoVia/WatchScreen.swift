@@ -71,6 +71,25 @@ struct WatchScreen: View {
                 }
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(link.isBusy)
+
+                if link.watchName == nil || !link.isAuthorized {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "info.circle.fill")
+                            .font(.caption)
+                            .foregroundStyle(Theme.teal)
+                            .padding(.top, 2)
+                        Text(L(
+                            "Mẹo: Hãy mở sẵn ứng dụng Huawei Health chạy nền trước khi bấm Kết nối. Nếu lần đầu màn hình đen hoặc chưa hiện trang cấp quyền, quay lại bấm Kết nối thêm 1–2 lần là được.",
+                            "Tip: Keep Huawei Health open in the background before tapping Connect. If it opens to a blank screen on the first try, return here and tap Connect 1–2 more times."
+                        ))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.leading)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.teal.opacity(0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
             }
         }
         .padding(22)
