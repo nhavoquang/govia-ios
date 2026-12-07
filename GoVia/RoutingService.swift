@@ -265,8 +265,17 @@ struct RoutingService {
             for k in 0..<(steps.count - 1) {
                 pending += steps[k].distance
                 let next = steps[k + 1]
-                let direction = Self.direction(type: next.maneuver.type, modifier: next.maneuver.modifier)
-                let isNoise = (next.maneuver.type == "new name" || next.maneuver.type == "continue")
+                var direction = Self.direction(type: next.maneuver.type, modifier: next.maneuver.modifier)
+                if (next.maneuver.type == "roundabout" || next.maneuver.type == "rotary") && direction == "straight" {
+                    let loc = next.maneuver.location
+                    if loc.count > 1 {
+                        direction = Self.inferRoundaboutDirection(
+                            coordinates: coordinates,
+                            at: CLLocationCoordinate2D(latitude: loc[1], longitude: loc[0])
+                        )
+                    }
+                }
+                let isNoise = (next.maneuver.type == "new name" || next.maneuver.type == "continue" || next.maneuver.type == "exit roundabout" || next.maneuver.type == "exit rotary")
                     && direction == "straight"
                 if isNoise {
                     continue   // same road keeps going: fold its length into the next real turn
@@ -293,6 +302,41 @@ struct RoutingService {
         case "uturn": return "uturn"
         default: return "straight"
         }
+    }
+
+    private static func inferRoundaboutDirection(coordinates: [CLLocationCoordinate2D], at target: CLLocationCoordinate2D) -> String {
+        guard coordinates.count >= 4 else { return "straight" }
+        var bestIdx = 0
+        var bestDist = Double.greatestFiniteMagnitude
+        for (i, c) in coordinates.enumerated() {
+            let d = hypot((c.latitude - target.latitude) * 111_320.0,
+                          (c.longitude - target.longitude) * 111_320.0 * cos(target.latitude * .pi / 180.0))
+            if d < bestDist { bestDist = d; bestIdx = i }
+        }
+        func distM(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
+            hypot((b.latitude - a.latitude) * 111_320.0,
+                  (b.longitude - a.longitude) * 111_320.0 * cos(a.latitude * .pi / 180.0))
+        }
+        func brg(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
+            let dy = (b.latitude - a.latitude) * 111_320.0
+            let dx = (b.longitude - a.longitude) * 111_320.0 * cos(a.latitude * .pi / 180.0)
+            return atan2(dx, dy) * 180.0 / .pi
+        }
+        var inIdx = max(0, bestIdx - 1)
+        while inIdx > 0 && distM(coordinates[inIdx], coordinates[bestIdx]) < 25 { inIdx -= 1 }
+        var outStart = min(coordinates.count - 1, bestIdx + 1)
+        while outStart < coordinates.count - 1 && distM(coordinates[bestIdx], coordinates[outStart]) < 45 { outStart += 1 }
+        var outEnd = min(coordinates.count - 1, outStart + 1)
+        while outEnd < coordinates.count - 1 && distM(coordinates[outStart], coordinates[outEnd]) < 25 { outEnd += 1 }
+        var delta = (brg(coordinates[outStart], coordinates[outEnd]) - brg(coordinates[inIdx], coordinates[bestIdx])).truncatingRemainder(dividingBy: 360)
+        if delta > 180 { delta -= 360 }
+        if delta < -180 { delta += 360 }
+        if abs(delta) >= 155 { return "uturn" }
+        if delta >= 120 { return "sharp_right" }
+        if delta >= 32 { return "right" }
+        if delta <= -120 { return "sharp_left" }
+        if delta <= -32 { return "left" }
+        return "straight"
     }
 }
 

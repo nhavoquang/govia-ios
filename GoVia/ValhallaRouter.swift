@@ -236,21 +236,55 @@ final class ValhallaRouter: @unchecked Sendable {
             }
 
             let maneuvers = leg["maneuvers"] as? [[String: Any]] ?? []
-            for (idx, m) in maneuvers.enumerated() {
+            var idx = 0
+            while idx < maneuvers.count {
+                let m = maneuvers[idx]
                 let type = m["type"] as? Int ?? 0
                 let segMeters = (m["length"] as? Double ?? 0) * 1000.0
                 let names = m["street_names"] as? [String] ?? []
-                let street = names.first ?? ""
-                let shapeIdx = min(max(0, m["begin_shape_index"] as? Int ?? 0), legCoords.count - 1)
-                let coord = legCoords[shapeIdx]
+                var street = names.first ?? ""
+                let beginIdx = min(max(0, m["begin_shape_index"] as? Int ?? 0), legCoords.count - 1)
+                let endIdx = min(max(beginIdx, m["end_shape_index"] as? Int ?? beginIdx), legCoords.count - 1)
+                let coord = legCoords[beginIdx]
 
                 // Skip the initial "Start" maneuver (type 1..3), carry its distance to the first real turn.
                 if idx == 0 && (type == 1 || type == 2 || type == 3) {
                     pendingDistance += segMeters
+                    idx += 1
                     continue
                 }
 
-                let dir = mapDirection(type)
+                // Valhalla roundabout: type 26 = kRoundaboutEnter, type 27 = kRoundaboutExit.
+                // Compute real entry->exit turn direction from road geometry and merge the exit name
+                // so roundabouts show "Rẽ phải / Rẽ trái / Quay đầu" instead of "Đi thẳng".
+                var dir: String
+                if type == 26 {
+                    var exitEndIdx = endIdx
+                    var exitSegMeters = 0.0
+                    var mergedExit = false
+                    if idx + 1 < maneuvers.count {
+                        let nextM = maneuvers[idx + 1]
+                        let nextType = nextM["type"] as? Int ?? 0
+                        if nextType == 27 {
+                            let nextNames = nextM["street_names"] as? [String] ?? []
+                            if let exitStreet = nextNames.first, !exitStreet.isEmpty {
+                                street = exitStreet
+                            }
+                            let nBegin = min(max(0, nextM["begin_shape_index"] as? Int ?? endIdx), legCoords.count - 1)
+                            exitEndIdx = nBegin
+                            exitSegMeters = (nextM["length"] as? Double ?? 0) * 1000.0
+                            mergedExit = true
+                        }
+                    }
+                    dir = roundaboutDirection(coords: legCoords, enterIdx: beginIdx, exitIdx: exitEndIdx)
+                    let dist = pendingDistance
+                    pendingDistance = segMeters + exitSegMeters
+                    turns.append(RouteTurn(direction: dir, distance: dist, street: street, location: coord))
+                    idx += mergedExit ? 2 : 1
+                    continue
+                }
+
+                dir = mapDirection(type)
                 let dist = pendingDistance
                 pendingDistance = segMeters
 
@@ -259,6 +293,7 @@ final class ValhallaRouter: @unchecked Sendable {
                 } else {
                     turns.append(RouteTurn(direction: dir, distance: dist, street: street, location: coord))
                 }
+                idx += 1
             }
         }
 
@@ -273,6 +308,59 @@ final class ValhallaRouter: @unchecked Sendable {
             turns: turns,
             source: .valhalla
         )
+    }
+
+    /// Infers the true turn direction through a roundabout from the incoming road bearing
+    /// before `enterIdx` to the outgoing road bearing after `exitIdx`.
+    private static func roundaboutDirection(coords: [CLLocationCoordinate2D], enterIdx: Int, exitIdx: Int) -> String {
+        guard coords.count >= 3 else { return "straight" }
+        // Find incoming point ~25m before enterIdx
+        let enterPt = coords[enterIdx]
+        var inIdx = max(0, enterIdx - 1)
+        while inIdx > 0 && approxMeters(coords[inIdx], enterPt) < 25 {
+            inIdx -= 1
+        }
+        // Find outgoing point ~25m after exitIdx (or first point leaving the roundabout)
+        let exitStart = min(max(enterIdx + 1, exitIdx), coords.count - 1)
+        let exitPt = coords[exitStart]
+        var outIdx = min(coords.count - 1, exitStart + 1)
+        while outIdx < coords.count - 1 && approxMeters(exitPt, coords[outIdx]) < 30 {
+            outIdx += 1
+        }
+        // If exitStart was already end_shape_index of the exit leg, measure the last ~30m leading into exitStart
+        let outBearing: Double
+        if outIdx > exitStart && approxMeters(exitPt, coords[outIdx]) >= 8 {
+            outBearing = bearingDeg(from: exitPt, to: coords[outIdx])
+        } else {
+            var prevOut = max(enterIdx, exitStart - 1)
+            while prevOut > enterIdx && approxMeters(coords[prevOut], exitPt) < 30 {
+                prevOut -= 1
+            }
+            outBearing = bearingDeg(from: coords[prevOut], to: exitPt)
+        }
+        let inBearing = bearingDeg(from: coords[inIdx], to: enterPt)
+        var delta = (outBearing - inBearing).truncatingRemainder(dividingBy: 360)
+        if delta > 180 { delta -= 360 }
+        if delta < -180 { delta += 360 }
+
+        if abs(delta) >= 155 { return "uturn" }
+        if delta >= 120 { return "sharp_right" }
+        if delta >= 32 { return "right" }
+        if delta <= -120 { return "sharp_left" }
+        if delta <= -32 { return "left" }
+        return "straight"
+    }
+
+    private static func approxMeters(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
+        let dy = (b.latitude - a.latitude) * 111_320.0
+        let dx = (b.longitude - a.longitude) * 111_320.0 * cos(a.latitude * .pi / 180.0)
+        return hypot(dx, dy)
+    }
+
+    private static func bearingDeg(from a: CLLocationCoordinate2D, to b: CLLocationCoordinate2D) -> Double {
+        let dy = (b.latitude - a.latitude) * 111_320.0
+        let dx = (b.longitude - a.longitude) * 111_320.0 * cos(a.latitude * .pi / 180.0)
+        return atan2(dx, dy) * 180.0 / .pi
     }
 
     /// Maps Valhalla maneuver type codes (1..37) to GoVia's 7 turn directions.
