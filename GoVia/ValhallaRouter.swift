@@ -236,6 +236,7 @@ final class ValhallaRouter: @unchecked Sendable {
             }
 
             let maneuvers = leg["maneuvers"] as? [[String: Any]] ?? []
+            var prevStreet = ""
             var idx = 0
             while idx < maneuvers.count {
                 let m = maneuvers[idx]
@@ -249,6 +250,15 @@ final class ValhallaRouter: @unchecked Sendable {
 
                 // Skip the initial "Start" maneuver (type 1..3), carry its distance to the first real turn.
                 if idx == 0 && (type == 1 || type == 2 || type == 3) {
+                    prevStreet = street
+                    pendingDistance += segMeters
+                    idx += 1
+                    continue
+                }
+
+                // Standalone roundabout exit (type 27) should never emit a duplicate turn.
+                if type == 27 {
+                    if !street.isEmpty { prevStreet = street }
                     pendingDistance += segMeters
                     idx += 1
                     continue
@@ -256,7 +266,7 @@ final class ValhallaRouter: @unchecked Sendable {
 
                 // Valhalla roundabout: type 26 = kRoundaboutEnter, type 27 = kRoundaboutExit.
                 // Compute real entry->exit turn direction from road geometry and merge the exit name
-                // so roundabouts show "Rẽ phải / Rẽ trái / Quay đầu" instead of "Đi thẳng".
+                // so roundabouts show the true direction ("Đi thẳng / Rẽ phải / Rẽ trái / Quay đầu").
                 var dir: String
                 if type == 26 {
                     var exitEndIdx = endIdx
@@ -280,11 +290,32 @@ final class ValhallaRouter: @unchecked Sendable {
                     let dist = pendingDistance
                     pendingDistance = segMeters + exitSegMeters
                     turns.append(RouteTurn(direction: dir, distance: dist, street: street, location: coord))
+                    if !street.isEmpty { prevStreet = street }
                     idx += mergedExit ? 2 : 1
                     continue
                 }
 
                 dir = mapDirection(type)
+
+                // Suppress false "right"/"left" turns on minor lane shifts / underpass bypasses (< 35 deg)
+                // when staying on the same street (types 9=slight_right, 15=slight_left, 23=stay_right, 24=stay_left).
+                if (type == 9 || type == 15 || type == 23 || type == 24)
+                    && !street.isEmpty && street == prevStreet {
+                    let bend = abs(localBendDeg(coords: legCoords, at: beginIdx))
+                    if bend < 35 {
+                        pendingDistance += segMeters
+                        idx += 1
+                        continue
+                    }
+                }
+
+                // Fold straight "continue" maneuvers on the same street into the next real turn.
+                if dir == "straight" && (type == 8 || type == 22) && !street.isEmpty && street == prevStreet {
+                    pendingDistance += segMeters
+                    idx += 1
+                    continue
+                }
+
                 let dist = pendingDistance
                 pendingDistance = segMeters
 
@@ -293,6 +324,7 @@ final class ValhallaRouter: @unchecked Sendable {
                 } else {
                     turns.append(RouteTurn(direction: dir, distance: dist, street: street, location: coord))
                 }
+                if !street.isEmpty { prevStreet = street }
                 idx += 1
             }
         }
@@ -344,11 +376,24 @@ final class ValhallaRouter: @unchecked Sendable {
         if delta < -180 { delta += 360 }
 
         if abs(delta) >= 155 { return "uturn" }
-        if delta >= 120 { return "sharp_right" }
-        if delta >= 32 { return "right" }
-        if delta <= -120 { return "sharp_left" }
-        if delta <= -32 { return "left" }
+        if delta >= 125 { return "sharp_right" }
+        if delta >= 45 { return "right" }
+        if delta <= -125 { return "sharp_left" }
+        if delta <= -45 { return "left" }
         return "straight"
+    }
+
+    private static func localBendDeg(coords: [CLLocationCoordinate2D], at idx: Int) -> Double {
+        guard coords.count >= 3 else { return 0 }
+        let pt = coords[idx]
+        var inIdx = max(0, idx - 1)
+        while inIdx > 0 && approxMeters(coords[inIdx], pt) < 25 { inIdx -= 1 }
+        var outIdx = min(coords.count - 1, idx + 1)
+        while outIdx < coords.count - 1 && approxMeters(pt, coords[outIdx]) < 25 { outIdx += 1 }
+        var delta = (bearingDeg(from: pt, to: coords[outIdx]) - bearingDeg(from: coords[inIdx], to: pt)).truncatingRemainder(dividingBy: 360)
+        if delta > 180 { delta -= 360 }
+        if delta < -180 { delta += 360 }
+        return delta
     }
 
     private static func approxMeters(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {

@@ -265,27 +265,67 @@ struct RoutingService {
             for k in 0..<(steps.count - 1) {
                 pending += steps[k].distance
                 let next = steps[k + 1]
-                var direction = Self.direction(type: next.maneuver.type, modifier: next.maneuver.modifier)
-                if (next.maneuver.type == "roundabout" || next.maneuver.type == "rotary") && direction == "straight" {
-                    let loc = next.maneuver.location
+                let mType = next.maneuver.type
+                let mMod = next.maneuver.modifier
+
+                // Roundabout exit is always a right-hand bend onto the exit road; the entry maneuver
+                // already emitted the true entry->exit direction, so never emit a duplicate turn here.
+                if mType == "exit roundabout" || mType == "exit rotary" {
+                    continue
+                }
+
+                var direction = Self.direction(type: mType, modifier: mMod)
+                var streetName = next.name
+                let loc = next.maneuver.location
+                let turnCoord = CLLocationCoordinate2D(latitude: loc.count > 1 ? loc[1] : 0,
+                                                       longitude: loc.first ?? 0)
+
+                if mType == "roundabout" || mType == "rotary" || mType == "roundabout turn" {
+                    // Always infer the true entry->exit turn direction from road geometry; OSRM's
+                    // entry modifier is often "right"/"slight right" even when going straight through.
+                    var exitCoord: CLLocationCoordinate2D? = nil
+                    if k + 2 < steps.count {
+                        let after = steps[k + 2]
+                        if after.maneuver.type == "exit roundabout" || after.maneuver.type == "exit rotary" {
+                            if after.maneuver.location.count > 1 {
+                                exitCoord = CLLocationCoordinate2D(latitude: after.maneuver.location[1],
+                                                                   longitude: after.maneuver.location[0])
+                            }
+                            if streetName.isEmpty, !after.name.isEmpty {
+                                streetName = after.name
+                            }
+                        }
+                    }
                     if loc.count > 1 {
                         direction = Self.inferRoundaboutDirection(
                             coordinates: coordinates,
-                            at: CLLocationCoordinate2D(latitude: loc[1], longitude: loc[0])
+                            enterAt: turnCoord,
+                            exitAt: exitCoord
                         )
                     }
+                } else if (mMod == "slight right" || mMod == "slight left")
+                    && ((!streetName.isEmpty && streetName == steps[k].name) || mType == "continue" || mType == "new name"),
+                          loc.count > 1 {
+                    // Ignore minor lane shifts / underpass bypass bends (< 35 deg) on the same street.
+                    let bend = abs(Self.localTurnDelta(coordinates: coordinates, at: turnCoord))
+                    if bend < 35 {
+                        direction = "straight"
+                    }
                 }
-                let isNoise = (next.maneuver.type == "new name" || next.maneuver.type == "continue" || next.maneuver.type == "exit roundabout" || next.maneuver.type == "exit rotary")
-                    && direction == "straight"
+
+                let isNoise = (mType == "new name" || mType == "continue") && direction == "straight"
                 if isNoise {
                     continue   // same road keeps going: fold its length into the next real turn
                 }
-                let loc = next.maneuver.location
+                // Suppress redundant "straight" turn when staying on the exact same street (non-roundabout)
+                if direction == "straight" && mType != "roundabout" && mType != "rotary" && mType != "roundabout turn"
+                    && !streetName.isEmpty && streetName == steps[k].name {
+                    continue
+                }
                 turns.append(RouteTurn(direction: direction,
                                        distance: pending,
-                                       street: next.name,
-                                       location: CLLocationCoordinate2D(latitude: loc.count > 1 ? loc[1] : 0,
-                                                                        longitude: loc.first ?? 0)))
+                                       street: streetName,
+                                       location: turnCoord))
                 pending = 0
             }
         }
@@ -304,8 +344,8 @@ struct RoutingService {
         }
     }
 
-    private static func inferRoundaboutDirection(coordinates: [CLLocationCoordinate2D], at target: CLLocationCoordinate2D) -> String {
-        guard coordinates.count >= 4 else { return "straight" }
+    private static func localTurnDelta(coordinates: [CLLocationCoordinate2D], at target: CLLocationCoordinate2D) -> Double {
+        guard coordinates.count >= 4 else { return 0 }
         var bestIdx = 0
         var bestDist = Double.greatestFiniteMagnitude
         for (i, c) in coordinates.enumerated() {
@@ -324,18 +364,59 @@ struct RoutingService {
         }
         var inIdx = max(0, bestIdx - 1)
         while inIdx > 0 && distM(coordinates[inIdx], coordinates[bestIdx]) < 25 { inIdx -= 1 }
-        var outStart = min(coordinates.count - 1, bestIdx + 1)
-        while outStart < coordinates.count - 1 && distM(coordinates[bestIdx], coordinates[outStart]) < 45 { outStart += 1 }
+        var outIdx = min(coordinates.count - 1, bestIdx + 1)
+        while outIdx < coordinates.count - 1 && distM(coordinates[bestIdx], coordinates[outIdx]) < 25 { outIdx += 1 }
+        var delta = (brg(coordinates[bestIdx], coordinates[outIdx]) - brg(coordinates[inIdx], coordinates[bestIdx])).truncatingRemainder(dividingBy: 360)
+        if delta > 180 { delta -= 360 }
+        if delta < -180 { delta += 360 }
+        return delta
+    }
+
+    private static func inferRoundaboutDirection(coordinates: [CLLocationCoordinate2D],
+                                                 enterAt target: CLLocationCoordinate2D,
+                                                 exitAt: CLLocationCoordinate2D?) -> String {
+        guard coordinates.count >= 4 else { return "straight" }
+        func nearestIdx(_ pt: CLLocationCoordinate2D, from startIdx: Int = 0) -> Int {
+            var best = startIdx
+            var bestD = Double.greatestFiniteMagnitude
+            for i in startIdx..<coordinates.count {
+                let c = coordinates[i]
+                let d = hypot((c.latitude - pt.latitude) * 111_320.0,
+                              (c.longitude - pt.longitude) * 111_320.0 * cos(pt.latitude * .pi / 180.0))
+                if d < bestD { bestD = d; best = i }
+            }
+            return best
+        }
+        func distM(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
+            hypot((b.latitude - a.latitude) * 111_320.0,
+                  (b.longitude - a.longitude) * 111_320.0 * cos(a.latitude * .pi / 180.0))
+        }
+        func brg(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> Double {
+            let dy = (b.latitude - a.latitude) * 111_320.0
+            let dx = (b.longitude - a.longitude) * 111_320.0 * cos(a.latitude * .pi / 180.0)
+            return atan2(dx, dy) * 180.0 / .pi
+        }
+        let bestIdx = nearestIdx(target)
+        var inIdx = max(0, bestIdx - 1)
+        while inIdx > 0 && distM(coordinates[inIdx], coordinates[bestIdx]) < 25 { inIdx -= 1 }
+        var outStart: Int
+        if let exitAt {
+            outStart = max(bestIdx + 1, nearestIdx(exitAt, from: bestIdx))
+            outStart = min(outStart, coordinates.count - 1)
+        } else {
+            outStart = min(coordinates.count - 1, bestIdx + 1)
+            while outStart < coordinates.count - 1 && distM(coordinates[bestIdx], coordinates[outStart]) < 45 { outStart += 1 }
+        }
         var outEnd = min(coordinates.count - 1, outStart + 1)
         while outEnd < coordinates.count - 1 && distM(coordinates[outStart], coordinates[outEnd]) < 25 { outEnd += 1 }
         var delta = (brg(coordinates[outStart], coordinates[outEnd]) - brg(coordinates[inIdx], coordinates[bestIdx])).truncatingRemainder(dividingBy: 360)
         if delta > 180 { delta -= 360 }
         if delta < -180 { delta += 360 }
         if abs(delta) >= 155 { return "uturn" }
-        if delta >= 120 { return "sharp_right" }
-        if delta >= 32 { return "right" }
-        if delta <= -120 { return "sharp_left" }
-        if delta <= -32 { return "left" }
+        if delta >= 125 { return "sharp_right" }
+        if delta >= 45 { return "right" }
+        if delta <= -125 { return "sharp_left" }
+        if delta <= -45 { return "left" }
         return "straight"
     }
 }
