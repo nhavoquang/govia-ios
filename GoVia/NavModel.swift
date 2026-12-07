@@ -813,7 +813,9 @@ final class NavModel: ObservableObject {
         }
         guard !Task.isCancelled, version == alternativesVersion, !extra.isEmpty else { return }
         let selectedId = alternatives.indices.contains(selectedRoute) ? alternatives[selectedRoute].id : nil
-        let merged = AppleRoutePlanner.merge(alternatives, adding: extra, selectedId: selectedId)
+        let merged = RoutingService.filterReasonableAlternatives(
+            AppleRoutePlanner.merge(alternatives, adding: extra, selectedId: selectedId)
+        )
         guard merged.map(\.id) != alternatives.map(\.id) else { return }
         alternatives = merged
         selectedRoute = merged.firstIndex { $0.id == selectedId } ?? 0

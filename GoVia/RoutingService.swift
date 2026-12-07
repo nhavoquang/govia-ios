@@ -84,12 +84,13 @@ struct RoutingService {
                heading: Double? = nil) async throws -> RouteResult {
         if ValhallaRouter.shared.isAvailable {
             if let offline = try? await ValhallaRouter.shared.route(from: start, to: end, mode: mode, heading: heading) {
-                return offline
+                return Self.calibrateVietnamDuration(offline, mode: mode)
             }
         }
         if let heading {
             do {
-                return try await fetch(Self.url(base: baseURL, from: start, to: end, mode: mode, heading: heading))
+                let r = try await fetch(Self.url(base: baseURL, from: start, to: end, mode: mode, heading: heading))
+                return Self.calibrateVietnamDuration(r, mode: mode)
             } catch is CancellationError {
                 throw CancellationError()
             } catch let error as URLError {
@@ -98,7 +99,8 @@ struct RoutingService {
                 // NoSegment / NoRoute with that heading: fall through.
             }
         }
-        return try await fetch(Self.url(base: baseURL, from: start, to: end, mode: mode, heading: nil))
+        let r = try await fetch(Self.url(base: baseURL, from: start, to: end, mode: mode, heading: nil))
+        return Self.calibrateVietnamDuration(r, mode: mode)
     }
 
     /// Up to `maxAlternatives` different routes, the fastest first, so the rider can pick one.
@@ -109,12 +111,15 @@ struct RoutingService {
         if ValhallaRouter.shared.isAvailable {
             if let offline = try? await ValhallaRouter.shared.routes(from: start, to: end, mode: mode),
                !offline.isEmpty {
-                return offline
+                let calibrated = offline.map { Self.calibrateVietnamDuration($0, mode: mode) }
+                return Self.filterReasonableAlternatives(calibrated)
             }
         }
         guard let url = Self.url(base: baseURL, from: start, to: end, mode: mode, heading: nil, alternatives: true)
         else { throw RoutingError.noRoute }
-        return try Self.parseAll(try await download(url))
+        let raw = try Self.parseAll(try await download(url))
+        let calibrated = raw.map { Self.calibrateVietnamDuration($0, mode: mode) }
+        return Self.filterReasonableAlternatives(calibrated)
     }
 
     static let maxAlternatives = 3
@@ -127,12 +132,53 @@ struct RoutingService {
                mode: TravelMode) async throws -> RouteResult {
         if ValhallaRouter.shared.isAvailable {
             if let offline = try? await ValhallaRouter.shared.route(from: start, to: end, via: vias, mode: mode) {
-                return offline
+                return Self.calibrateVietnamDuration(offline, mode: mode)
             }
         }
         guard let url = Self.viaURL(base: baseURL, from: start, to: end, via: vias, mode: mode)
         else { throw RoutingError.noRoute }
-        return try Self.parse(try await download(url))
+        let r = try Self.parse(try await download(url))
+        return Self.calibrateVietnamDuration(r, mode: mode)
+    }
+
+    /// Adjusts raw router ETA (OSRM/Valhalla assume free-flow maxspeed) to realistic Vietnam urban/suburban
+    /// riding & driving times (accounting for traffic lights, intersections, turns and urban average speeds).
+    static func calibrateVietnamDuration(_ route: RouteResult, mode: TravelMode) -> RouteResult {
+        var out = route
+        let distM = max(1.0, route.distance)
+        // Smooth blend between urban factor (<= 12 km) and highway factor (> 25 km).
+        let urbanRatio = max(0.0, min(1.0, (25_000.0 - distM) / 13_000.0))
+        let urbanFactor = mode == .moto ? 1.48 : 1.42
+        let highwayFactor = mode == .moto ? 1.24 : 1.18
+        let factor = highwayFactor + (urbanFactor - highwayFactor) * urbanRatio
+
+        let realTurns = route.turns.filter { $0.direction != "arrive" && $0.direction != "straight" }.count
+        let intersectionPenalty = Double(realTurns) * 12.0
+
+        // Cap unrealistic urban average speed (<= 30 km/h motorbike, <= 33 km/h car inside cities).
+        let maxAvgMps: Double = mode == .moto
+            ? (30.0 / 3.6 + (1.0 - urbanRatio) * (20.0 / 3.6))
+            : (33.0 / 3.6 + (1.0 - urbanRatio) * (27.0 / 3.6))
+        let minRealisticSec = distM / maxAvgMps
+
+        let scaled = route.duration * factor + intersectionPenalty
+        out.duration = max(scaled, minRealisticSec)
+        return out
+    }
+
+    /// Keeps only meaningful alternative routes whose distance is within ~10% (+250 m for very short trips)
+    /// of the shortest offered route, eliminating huge 50-70% detours (e.g., 10 km vs 16 km).
+    static func filterReasonableAlternatives(_ routes: [RouteResult]) -> [RouteResult] {
+        guard routes.count > 1 else { return routes }
+        let shortest = routes.map(\.distance).min() ?? routes[0].distance
+        let maxAllowedDist = shortest * 1.10 + 250.0
+        var kept: [RouteResult] = [routes[0]]
+        for r in routes.dropFirst() {
+            if r.distance <= maxAllowedDist {
+                kept.append(r)
+            }
+        }
+        return kept
     }
 
     static func viaURL(base: URL, from start: CLLocationCoordinate2D, to end: CLLocationCoordinate2D,
