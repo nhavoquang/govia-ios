@@ -636,6 +636,20 @@ final class NavModel: ObservableObject {
             }
         }
         upcomingAlert = best?.alert
+
+        if isPhoneNavActive, let turn = activeTurn {
+            let turnIdx = route.turns.firstIndex(where: { $0.location.latitude == turn.location.latitude && $0.location.longitude == turn.location.longitude }) ?? 0
+            VoiceGuidance.shared.update(turnIndex: turnIdx, turn: turn, distanceMeters: distanceToTurn)
+            LiveActivityManager.shared.sync(
+                destination: destinationName,
+                direction: turn.direction,
+                distanceMeters: distanceToTurn,
+                streetName: turn.street,
+                remainingMeters: remainingDistance,
+                remainingSeconds: remainingDuration,
+                speedLimit: currentSpeedLimit
+            )
+        }
     }
 
     /// Extracts speed-limit sign positions along `watchRoute` whenever the posted limit changes.
@@ -694,6 +708,9 @@ final class NavModel: ObservableObject {
 
     func clear() {
         guidance.stop()
+        VoiceGuidance.shared.stop()
+        VoiceGuidance.shared.reset()
+        LiveActivityManager.shared.end()
         endWatchTrip()
         routeTask?.cancel()
         appleTask?.cancel()
@@ -985,6 +1002,7 @@ final class NavModel: ObservableObject {
             return
         }
         routeCounter += 1
+        VoiceGuidance.shared.reset()
         let routeId = routeCounter
         // Settings go first so the watch applies the theme and zoom before drawing the route;
         // slimMessages sends a tiny initial payload (~5-8 packets, <1.5 s) so long routes never OOM

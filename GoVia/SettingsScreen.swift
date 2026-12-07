@@ -14,6 +14,7 @@ struct SettingsScreen: View {
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
     @AppStorage(L10n.key) private var appLanguage = "system"
     @AppStorage("routeSimEnabled") private var routeSimEnabled = false
+    @AppStorage(VoiceGuidance.enabledKey) private var voiceEnabled = true
 
     private var version: String {
         let info = Bundle.main.infoDictionary
@@ -166,6 +167,20 @@ struct SettingsScreen: View {
                 .onChange(of: defaultMode) { value in
                     if let mode = TravelMode(rawValue: value), nav.mode != mode { nav.mode = mode }
                 }
+            }
+            Toggle(isOn: $voiceEnabled) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "speaker.wave.2.fill", color: Theme.teal)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("Dẫn đường bằng giọng nói", "Voice guidance"))
+                        Text(L("Đọc ngã rẽ tiếng Việt / Anh qua tai nghe & loa", "Spoken turn alerts over Bluetooth & speaker"))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .onChange(of: voiceEnabled) { on in
+                if !on { VoiceGuidance.shared.stop() }
             }
             HStack(spacing: 12) {
                 IconTile(symbol: "bell.badge.fill", color: .orange)

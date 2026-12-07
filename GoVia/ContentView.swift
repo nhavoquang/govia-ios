@@ -191,6 +191,7 @@ struct WatchState {
 struct MapScreen: View {
     @ObservedObject var nav: NavModel
     @ObservedObject var location: LocationManager
+    @ObservedObject private var favStore = FavoriteStore.shared
     @Binding var keyboardUp: Bool
     var openWatch: () -> Void
 
@@ -198,6 +199,7 @@ struct MapScreen: View {
     @State private var isFollowingUser = false
     @State private var showWatchPreview = false
     @State private var cardCollapsed = false
+    @State private var presetHint: String?
     @StateObject private var completer = SearchCompleter()
     @FocusState private var searchFocused: Bool
 
@@ -276,6 +278,28 @@ struct MapScreen: View {
                     )
                 } else {
                     searchBar
+                    if !searchFocused && nav.results.isEmpty && nav.destination == nil {
+                        FavoriteShortcutBar(
+                            store: favStore,
+                            onSelect: { saved in
+                                nav.choose(saved.toPlace(), from: location.location)
+                            },
+                            onSetupHint: { kind in
+                                let lbl = kind == .home ? L("Nhà", "Home") : L("Công ty", "Work")
+                                presetHint = L("Tìm địa chỉ rồi bấm nút ★ trên thẻ lộ trình để đặt làm \(lbl).",
+                                               "Search a place, then tap ★ on the route card to set it as \(lbl).")
+                                searchFocused = true
+                            }
+                        )
+                    }
+                    if let hint = presetHint, searchFocused {
+                        Label(hint, systemImage: "star.fill")
+                            .font(.caption)
+                            .foregroundStyle(Theme.teal)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
                     if !nav.results.isEmpty {
                         resultsList
                     } else if searchFocused && nav.searchText.isEmpty && !nav.recents.items.isEmpty {
@@ -549,6 +573,35 @@ struct MapScreen: View {
                     }
                     Spacer(minLength: 0)
                     HStack(spacing: 8) {
+                        if let dest = nav.destination {
+                            let isFav = favStore.isSavedFavorite(near: dest)
+                            Menu {
+                                Button {
+                                    favStore.toggleFavorite(name: nav.destinationName, coordinate: dest)
+                                } label: {
+                                    Label(isFav ? L("Bỏ lưu Yêu thích", "Remove Favourite") : L("Lưu vào Yêu thích", "Save to Favourites"),
+                                          systemImage: isFav ? "star.slash" : "star.fill")
+                                }
+                                Button {
+                                    favStore.setPreset(.home, name: nav.destinationName, coordinate: dest)
+                                    presetHint = nil
+                                } label: {
+                                    Label(L("Đặt làm Nhà", "Set as Home"), systemImage: "house.fill")
+                                }
+                                Button {
+                                    favStore.setPreset(.work, name: nav.destinationName, coordinate: dest)
+                                    presetHint = nil
+                                } label: {
+                                    Label(L("Đặt làm Công ty", "Set as Work"), systemImage: "briefcase.fill")
+                                }
+                            } label: {
+                                Image(systemName: isFav ? "star.fill" : "star")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(isFav ? .yellow : .secondary)
+                                    .frame(width: 34, height: 34)
+                                    .background(Color.primary.opacity(0.08), in: Circle())
+                            }
+                        }
                         ModePicker(mode: $nav.mode)
                             .onChange(of: nav.mode) { _ in nav.recalculate(from: location.location) }
                         collapseToggleButton
