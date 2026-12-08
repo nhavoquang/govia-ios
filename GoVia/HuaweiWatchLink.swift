@@ -186,6 +186,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     private var receiverRegistered = false
     private var receiverPending = false
     private var liveBusy = false
+    private var queuedCfg: String?
     private var queuedPos: String?
     private var queuedVp: String?
     private static let authKey = "wearEngine.authorized.v1"
@@ -405,23 +406,30 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         return report
     }
 
-    /// Sends lightweight live navigation packets (`pos`, `vp`) without pinging or blocking route transfers.
-    /// `pos` always has priority over `vp` so a larger viewport packet never stalls ~0.6 s position updates.
+    /// Sends lightweight live navigation packets (`cfg`, `pos`, `vp`) without pinging or blocking route transfers.
+    /// `cfg` has highest priority (never overwritten by `pos`), followed by `pos`, then `vp`.
     @discardableResult
     func sendLive(_ messages: [String]) async -> Bool {
         for msg in messages {
-            if msg.hasPrefix("{\"t\":\"vp\"") {
+            if msg.hasPrefix("{\"t\":\"cfg\"") {
+                queuedCfg = msg
+            } else if msg.hasPrefix("{\"t\":\"vp\"") {
                 queuedVp = msg
             } else {
                 queuedPos = msg
             }
         }
-        guard canUse, isAuthorized, watchName != nil, !isBusy, !liveBusy else { return false }
+        guard canUse, isAuthorized, watchName != nil, !isBusy else { return false }
+        if liveBusy { return true } // Active drain loop will pick up queuedCfg / queuedPos / queuedVp next.
         liveBusy = true
         defer { liveBusy = false }
         var ok = true
         while !isBusy {
-            if let pos = queuedPos {
+            if let cfg = queuedCfg {
+                queuedCfg = nil
+                let code = await sendOne(cfg)
+                if code != 0 && code != 207 { ok = false; break }
+            } else if let pos = queuedPos {
                 queuedPos = nil
                 let code = await sendOne(pos)
                 if code != 0 && code != 207 { ok = false; break }

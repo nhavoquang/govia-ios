@@ -370,6 +370,7 @@ struct WatchSettingsSection: View {
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .frame(width: 120)
+                .onChange(of: settings.theme) { _ in nav.syncWatchSettingsNow() }
             }
             HStack(spacing: 12) {
                 IconTile(symbol: "plus.magnifyingglass")
@@ -381,6 +382,7 @@ struct WatchSettingsSection: View {
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .frame(width: 160)
+                .onChange(of: settings.zoom) { _ in nav.syncWatchSettingsNow() }
             }
             HStack(spacing: 12) {
                 IconTile(symbol: "road.lanes", color: .blue)
@@ -453,18 +455,21 @@ struct WatchSettingsSection: View {
                     Text(L("Tự bắt đầu khi nhận lộ trình", "Start when a route arrives"))
                 }
             }
+            .onChange(of: settings.autoStart) { _ in nav.syncWatchSettingsNow() }
             Toggle(isOn: $settings.vibrate) {
                 HStack(spacing: 12) {
                     IconTile(symbol: "iphone.radiowaves.left.and.right")
                     Text(L("Rung trước chỗ rẽ", "Vibrate before turns"))
                 }
             }
+            .onChange(of: settings.vibrate) { _ in nav.syncWatchSettingsNow() }
             Toggle(isOn: $settings.keepScreenOn) {
                 HStack(spacing: 12) {
                     IconTile(symbol: "sun.max.fill")
                     Text(L("Giữ màn hình sáng khi chỉ đường", "Keep screen on while navigating"))
                 }
             }
+            .onChange(of: settings.keepScreenOn) { _ in nav.syncWatchSettingsNow() }
         } header: {
             Text(L("Trên đồng hồ", "On the watch"))
         } footer: {
