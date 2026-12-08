@@ -346,40 +346,50 @@ final class ValhallaRouter: @unchecked Sendable {
     /// before `enterIdx` to the outgoing road bearing after `exitIdx`.
     private static func roundaboutDirection(coords: [CLLocationCoordinate2D], enterIdx: Int, exitIdx: Int) -> String {
         guard coords.count >= 3 else { return "straight" }
-        // Find incoming point ~25m before enterIdx
+        // Skip ~15m entry flare right at the roundabout curb; measure incoming road 55m -> 15m before entry.
         let enterPt = coords[enterIdx]
-        var inIdx = max(0, enterIdx - 1)
-        while inIdx > 0 && approxMeters(coords[inIdx], enterPt) < 25 {
-            inIdx -= 1
+        var inEnd = enterIdx
+        while inEnd > 0 && approxMeters(coords[inEnd], enterPt) < 15 {
+            inEnd -= 1
         }
-        // Find outgoing point ~25m after exitIdx (or first point leaving the roundabout)
-        let exitStart = min(max(enterIdx + 1, exitIdx), coords.count - 1)
-        let exitPt = coords[exitStart]
-        var outIdx = min(coords.count - 1, exitStart + 1)
-        while outIdx < coords.count - 1 && approxMeters(exitPt, coords[outIdx]) < 30 {
-            outIdx += 1
+        var inStart = max(0, inEnd - 1)
+        while inStart > 0 && approxMeters(coords[inStart], coords[inEnd]) < 40 {
+            inStart -= 1
         }
-        // If exitStart was already end_shape_index of the exit leg, measure the last ~30m leading into exitStart
+        let inBearing = approxMeters(coords[inStart], coords[inEnd]) >= 6
+            ? bearingDeg(from: coords[inStart], to: coords[inEnd])
+            : bearingDeg(from: coords[inStart], to: enterPt)
+
+        // Skip ~15m exit flare; measure outgoing road 15m -> 55m after exit.
+        let exitAnchor = min(max(enterIdx + 1, exitIdx), coords.count - 1)
+        let exitAnchorPt = coords[exitAnchor]
+        var outStart = exitAnchor
+        while outStart < coords.count - 1 && approxMeters(exitAnchorPt, coords[outStart]) < 15 {
+            outStart += 1
+        }
+        var outEnd = min(coords.count - 1, outStart + 1)
+        while outEnd < coords.count - 1 && approxMeters(coords[outStart], coords[outEnd]) < 40 {
+            outEnd += 1
+        }
         let outBearing: Double
-        if outIdx > exitStart && approxMeters(exitPt, coords[outIdx]) >= 8 {
-            outBearing = bearingDeg(from: exitPt, to: coords[outIdx])
+        if outEnd > outStart && approxMeters(coords[outStart], coords[outEnd]) >= 6 {
+            outBearing = bearingDeg(from: coords[outStart], to: coords[outEnd])
         } else {
-            var prevOut = max(enterIdx, exitStart - 1)
-            while prevOut > enterIdx && approxMeters(coords[prevOut], exitPt) < 30 {
+            var prevOut = max(enterIdx, exitAnchor - 1)
+            while prevOut > enterIdx && approxMeters(coords[prevOut], exitAnchorPt) < 30 {
                 prevOut -= 1
             }
-            outBearing = bearingDeg(from: coords[prevOut], to: exitPt)
+            outBearing = bearingDeg(from: coords[prevOut], to: exitAnchorPt)
         }
-        let inBearing = bearingDeg(from: coords[inIdx], to: enterPt)
         var delta = (outBearing - inBearing).truncatingRemainder(dividingBy: 360)
         if delta > 180 { delta -= 360 }
         if delta < -180 { delta += 360 }
 
         if abs(delta) >= 155 { return "uturn" }
         if delta >= 125 { return "sharp_right" }
-        if delta >= 45 { return "right" }
+        if delta >= 50 { return "right" }
         if delta <= -125 { return "sharp_left" }
-        if delta <= -45 { return "left" }
+        if delta <= -50 { return "left" }
         return "straight"
     }
 

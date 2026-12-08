@@ -397,26 +397,39 @@ struct RoutingService {
             return atan2(dx, dy) * 180.0 / .pi
         }
         let bestIdx = nearestIdx(target)
-        var inIdx = max(0, bestIdx - 1)
-        while inIdx > 0 && distM(coordinates[inIdx], coordinates[bestIdx]) < 25 { inIdx -= 1 }
-        var outStart: Int
+        // Skip ~15m entry flare right at the roundabout curb; measure true incoming road 55m -> 15m before entry.
+        var inEnd = bestIdx
+        while inEnd > 0 && distM(coordinates[inEnd], coordinates[bestIdx]) < 15 { inEnd -= 1 }
+        var inStart = max(0, inEnd - 1)
+        while inStart > 0 && distM(coordinates[inStart], coordinates[inEnd]) < 40 { inStart -= 1 }
+        let inBearing = distM(coordinates[inStart], coordinates[inEnd]) >= 6
+            ? brg(coordinates[inStart], coordinates[inEnd])
+            : brg(coordinates[inStart], coordinates[bestIdx])
+
+        var exitAnchor: Int
         if let exitAt {
-            outStart = max(bestIdx + 1, nearestIdx(exitAt, from: bestIdx))
-            outStart = min(outStart, coordinates.count - 1)
+            exitAnchor = min(coordinates.count - 1, max(bestIdx + 1, nearestIdx(exitAt, from: bestIdx)))
         } else {
-            outStart = min(coordinates.count - 1, bestIdx + 1)
-            while outStart < coordinates.count - 1 && distM(coordinates[bestIdx], coordinates[outStart]) < 45 { outStart += 1 }
+            exitAnchor = min(coordinates.count - 1, bestIdx + 1)
+            while exitAnchor < coordinates.count - 1 && distM(coordinates[bestIdx], coordinates[exitAnchor]) < 45 { exitAnchor += 1 }
         }
+        // Skip ~15m exit flare; measure true outgoing road 15m -> 55m after exit.
+        var outStart = exitAnchor
+        while outStart < coordinates.count - 1 && distM(coordinates[exitAnchor], coordinates[outStart]) < 15 { outStart += 1 }
         var outEnd = min(coordinates.count - 1, outStart + 1)
-        while outEnd < coordinates.count - 1 && distM(coordinates[outStart], coordinates[outEnd]) < 25 { outEnd += 1 }
-        var delta = (brg(coordinates[outStart], coordinates[outEnd]) - brg(coordinates[inIdx], coordinates[bestIdx])).truncatingRemainder(dividingBy: 360)
+        while outEnd < coordinates.count - 1 && distM(coordinates[outStart], coordinates[outEnd]) < 40 { outEnd += 1 }
+        let outBearing = distM(coordinates[outStart], coordinates[outEnd]) >= 6
+            ? brg(coordinates[outStart], coordinates[outEnd])
+            : brg(coordinates[exitAnchor], coordinates[outEnd])
+
+        var delta = (outBearing - inBearing).truncatingRemainder(dividingBy: 360)
         if delta > 180 { delta -= 360 }
         if delta < -180 { delta += 360 }
         if abs(delta) >= 155 { return "uturn" }
         if delta >= 125 { return "sharp_right" }
-        if delta >= 45 { return "right" }
+        if delta >= 50 { return "right" }
         if delta <= -125 { return "sharp_left" }
-        if delta <= -45 { return "left" }
+        if delta <= -50 { return "left" }
         return "straight"
     }
 }

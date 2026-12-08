@@ -518,6 +518,7 @@ struct MapView: UIViewRepresentable {
                         coords = parent.route
                         lastTrimCoord = nil
                     }
+                    coords = Self.smoothRouteCorners(coords)
                     source.shape = MLNPolylineFeature(coordinates: &coords, count: UInt(coords.count))
                 } else {
                     lastTrimCoord = nil
@@ -560,6 +561,47 @@ struct MapView: UIViewRepresentable {
                                       count: UInt(all.count),
                                       edgePadding: UIEdgeInsets(top: 140, left: 50, bottom: 300, right: 50),
                                       animated: true)
+        }
+
+        /// Rounds sharp polygonal corners (roundabouts, intersections) with clamped quadratic Bezier
+        /// fillets (<= 10 m from each corner) so curves look modern & smooth without drifting off straight roads.
+        private static func smoothRouteCorners(_ coords: [CLLocationCoordinate2D]) -> [CLLocationCoordinate2D] {
+            guard coords.count >= 3 else { return coords }
+            var out: [CLLocationCoordinate2D] = []
+            out.reserveCapacity(coords.count * 2)
+            out.append(coords[0])
+            let mLat = 111_320.0
+            for i in 1..<(coords.count - 1) {
+                let p0 = coords[i - 1], p1 = coords[i], p2 = coords[i + 1]
+                let cosL = cos(p1.latitude * .pi / 180.0)
+                let v1x = (p1.longitude - p0.longitude) * mLat * cosL
+                let v1y = (p1.latitude - p0.latitude) * mLat
+                let v2x = (p2.longitude - p1.longitude) * mLat * cosL
+                let v2y = (p2.latitude - p1.latitude) * mLat
+                let l1 = hypot(v1x, v1y), l2 = hypot(v2x, v2y)
+                if l1 > 2.0, l2 > 2.0 {
+                    let cosA = max(-1.0, min(1.0, (v1x * v2x + v1y * v2y) / (l1 * l2)))
+                    // Round bends between ~14 deg and ~155 deg
+                    if cosA < 0.97 && cosA > -0.91 {
+                        let cut1 = min(l1 * 0.38, 10.0) / l1
+                        let cut2 = min(l2 * 0.38, 10.0) / l2
+                        let aLat = p1.latitude - (p1.latitude - p0.latitude) * cut1
+                        let aLon = p1.longitude - (p1.longitude - p0.longitude) * cut1
+                        let bLat = p1.latitude + (p2.latitude - p1.latitude) * cut2
+                        let bLon = p1.longitude + (p2.longitude - p1.longitude) * cut2
+                        for t in [0.0, 0.33, 0.67, 1.0] {
+                            let u = 1.0 - t
+                            let lat = u * u * aLat + 2 * u * t * p1.latitude + t * t * bLat
+                            let lon = u * u * aLon + 2 * u * t * p1.longitude + t * t * bLon
+                            out.append(CLLocationCoordinate2D(latitude: lat, longitude: lon))
+                        }
+                        continue
+                    }
+                }
+                out.append(p1)
+            }
+            out.append(coords[coords.count - 1])
+            return out
         }
     }
 }
