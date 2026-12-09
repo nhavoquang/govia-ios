@@ -166,19 +166,14 @@ struct RoutingService {
         return out
     }
 
-    /// Keeps only meaningful alternative routes whose distance is within ~10% (+250 m for very short trips)
-    /// of the shortest offered route, eliminating huge 50-70% detours (e.g., 10 km vs 16 km).
+    /// Sorts routes shortest-first and keeps only meaningful alternatives whose distance is within ~10%
+    /// (+250 m for very short trips) of the shortest offered route, eliminating huge detours.
     static func filterReasonableAlternatives(_ routes: [RouteResult]) -> [RouteResult] {
         guard routes.count > 1 else { return routes }
-        let shortest = routes.map(\.distance).min() ?? routes[0].distance
+        let sorted = routes.sorted { $0.distance < $1.distance }
+        let shortest = sorted[0].distance
         let maxAllowedDist = shortest * 1.10 + 250.0
-        var kept: [RouteResult] = [routes[0]]
-        for r in routes.dropFirst() {
-            if r.distance <= maxAllowedDist {
-                kept.append(r)
-            }
-        }
-        return kept
+        return sorted.filter { $0.distance <= maxAllowedDist }
     }
 
     static func viaURL(base: URL, from start: CLLocationCoordinate2D, to end: CLLocationCoordinate2D,
