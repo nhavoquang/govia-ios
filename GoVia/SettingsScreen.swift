@@ -12,6 +12,9 @@ struct SettingsScreen: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @State private var notificationStatus: UNAuthorizationStatus = .notDetermined
+    @State private var versionTapCount = 0
+    @State private var lastVersionTap = Date.distantPast
+    @State private var showLogScreen = false
     @AppStorage(L10n.key) private var appLanguage = "system"
     @AppStorage("routeSimEnabled") private var routeSimEnabled = false
     @AppStorage(VoiceGuidance.enabledKey) private var voiceEnabled = true
@@ -41,6 +44,9 @@ struct SettingsScreen: View {
             }
             .listStyle(.insetGrouped)
             .navigationTitle(L("Cài đặt", "Settings"))
+            .navigationDestination(isPresented: $showLogScreen) {
+                WatchLogScreen(link: link)
+            }
         }
         .onAppear(perform: refreshNotifications)
         .onChange(of: scenePhase) { phase in
@@ -245,12 +251,18 @@ struct SettingsScreen: View {
                 Spacer()
                 Text(version).foregroundStyle(.secondary)
             }
-            NavigationLink {
-                WatchLogScreen(link: link)
-            } label: {
-                HStack(spacing: 12) {
-                    IconTile(symbol: "terminal.fill", color: .gray)
-                    Text(L("Log kết nối", "Connection log"))
+            .contentShape(Rectangle())
+            .onTapGesture {
+                let now = Date()
+                if now.timeIntervalSince(lastVersionTap) > 1.2 {
+                    versionTapCount = 1
+                } else {
+                    versionTapCount += 1
+                }
+                lastVersionTap = now
+                if versionTapCount >= 3 {
+                    versionTapCount = 0
+                    showLogScreen = true
                 }
             }
             // Opens the Telegram app when installed, otherwise the web page.
