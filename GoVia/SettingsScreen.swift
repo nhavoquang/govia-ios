@@ -415,14 +415,14 @@ struct WatchSettingsSection: View {
                     }
                 }
                 .onChange(of: settings.showBlocks) { _ in nav.syncWatchSettingsNow() }
-                Toggle(isOn: $settings.showAlerts) {
-                    HStack(spacing: 12) {
-                        IconTile(symbol: "exclamationmark.triangle.fill", color: .orange)
-                        Text(L("Cảnh báo camera / đèn đỏ (GT)", "Camera / signal alerts (GT)"))
-                    }
-                }
-                .onChange(of: settings.showAlerts) { _ in nav.syncWatchSettingsNow() }
             }
+            Toggle(isOn: $settings.showAlerts) {
+                HStack(spacing: 12) {
+                    IconTile(symbol: "exclamationmark.triangle.fill", color: .orange)
+                    Text(L("Cảnh báo camera / đèn đỏ", "Camera & traffic light alerts"))
+                }
+            }
+            .onChange(of: settings.showAlerts) { _ in nav.syncWatchSettingsNow() }
             Toggle(isOn: $settings.showStreetNames) {
                 HStack(spacing: 12) {
                     IconTile(symbol: "signpost.right.fill", color: .teal)

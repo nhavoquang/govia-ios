@@ -491,6 +491,33 @@ final class NavModel: ObservableObject {
             lastSentTurnStreet = upcomingStreet
             turnNameToSend = upcomingStreet
         }
+        var alertKind = 0
+        var alertDist = 0
+        if watchSettings.showAlerts, !mapSignals.isEmpty {
+            let refCoord = (offState == 0 ? snappedCoord : nil) ?? location.coordinate
+            let hdgDeg = (location.course >= 0 && location.speed > 0.8) ? location.course : Double(lockedHeading ?? -1)
+            let hRad = hdgDeg >= 0 ? hdgDeg * .pi / 180.0 : nil
+            let cosLat = cos(refCoord.latitude * .pi / 180.0)
+            var bestScore = Double.greatestFiniteMagnitude
+            for sig in mapSignals {
+                let dy = (sig.location.latitude - refCoord.latitude) * 111_320.0
+                let dx = (sig.location.longitude - refCoord.longitude) * 111_320.0 * cosLat
+                let dist = hypot(dx, dy)
+                guard dist >= 10 && dist <= 350 else { continue }
+                if let hRad {
+                    let forward = dx * sin(hRad) + dy * cos(hRad)
+                    if forward < 0 { continue } // Already behind the rider
+                }
+                let kindCode = sig.kind == .speedCamera ? 2 : 1
+                // Prefer speed cameras over traffic lights when both are within range
+                let score = dist - (kindCode == 2 ? 120.0 : 0.0)
+                if score < bestScore {
+                    bestScore = score
+                    alertKind = kindCode
+                    alertDist = Int(dist.rounded())
+                }
+            }
+        }
         let posPacket = WatchPacker.positionMessage(
             location: location,
             routeId: routeId,
@@ -503,7 +530,9 @@ final class NavModel: ObservableObject {
             mode: watchSettings.mapMode,
             traveledM: offState == 0 ? snappedTraveledM : nil,
             turnDistM: offState == 0 ? nextTurnDistM : nil,
-            turnName: turnNameToSend
+            turnName: turnNameToSend,
+            alertKind: alertKind,
+            alertDist: alertDist
         )
 
         var packets: [String] = [posPacket]

@@ -601,6 +601,7 @@ enum WatchPacker {
                                 sl: Int = 0, nsl: Int = 0, mode: Int = 0,
                                 traveledM: Int? = nil, turnDistM: Int? = nil,
                                 turnName: String? = nil,
+                                alertKind: Int = 0, alertDist: Int = 0,
                                 ext1: String? = nil, ext1Color: Int = 0,
                                 ext2: String? = nil, ext2Color: Int = 0) -> String {
         let kmhRaw = location.speed >= 0 ? location.speed * 3.6 : 0
@@ -640,6 +641,7 @@ enum WatchPacker {
         }
         if sl > 0 { msg += ",\"sl\":\(sl)" }
         if nsl > 0 && nsl != sl { msg += ",\"nsl\":\(nsl)" }
+        if alertKind > 0 { msg += ",\"al\":\(alertKind),\"ad\":\(max(0, alertDist))" }
         if mode != 0 { msg += ",\"m\":\(mode)" }
         if let ext1, !ext1.isEmpty {
             let s1 = Self.trimWholeWords(ext1, maxChars: 18)
