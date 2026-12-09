@@ -211,8 +211,19 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         logStarted = true
         GoViaWearBridge.startLog { [weak self] line in
             guard let self else { return }
-            // Never keep long values (secrets travel in some URLs): cut each line.
-            let short = String(line.prefix(160))
+            let low = line.lowercased()
+            // Drop noisy/sensitive BLE hex dumps, crypto tags, and auth URLs on production.
+            let blocked = [
+                "bledevicewritecharacteristic", "bledevicereadcharacteristic",
+                "tag_hw_ble_device_mgr", "wlsv2_0protocol",
+                "undecrypted", "authenticationtag", "tlvs=", "data=", "iv=",
+                "secret", "token", "authcode", "://"
+            ]
+            if blocked.contains(where: { low.contains($0) }) { return }
+            // Keep only high-signal connection / P2P / error status lines for production debugging.
+            let useful = ["error", "fail", "timeout", "sendcallback", "connect", "disconnect", "ping", "version"]
+            guard useful.contains(where: { low.contains($0) }) else { return }
+            let short = String(line.prefix(120))
             self.sdkLog.append(short)
             if self.sdkLog.count > 14 { self.sdkLog.removeFirst(self.sdkLog.count - 14) }
         }
