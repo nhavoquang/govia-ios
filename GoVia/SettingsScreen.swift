@@ -422,13 +422,6 @@ struct WatchSettingsSection: View {
                     }
                 }
                 .onChange(of: settings.showAlerts) { _ in nav.syncWatchSettingsNow() }
-                Toggle(isOn: $settings.showZoomCtrl) {
-                    HStack(spacing: 12) {
-                        IconTile(symbol: "plus.forwardslash.minus", color: .gray)
-                        Text(L("Nút +/- trên mặt tròn 466", "+/- buttons on 466 round face"))
-                    }
-                }
-                .onChange(of: settings.showZoomCtrl) { _ in nav.syncWatchSettingsNow() }
             }
             Toggle(isOn: $settings.showStreetNames) {
                 HStack(spacing: 12) {
