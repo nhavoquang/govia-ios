@@ -13,8 +13,8 @@ struct HudLayoutPicker: View {
             switch self {
             case .trip: return L("4 thông số", "Trip box")
             case .sl: return L("Tốc độ", "Speed")
-            case .ext1: return "ext1"
-            case .ext2: return "ext2"
+            case .ext1: return L("Camera", "Camera")
+            case .ext2: return L("Đèn đỏ", "Traffic light")
             case .clk: return L("Giờ", "Clock")
             }
         }
@@ -51,9 +51,6 @@ struct HudLayoutPicker: View {
             .pickerStyle(.segmented)
             .onChange(of: settings.faceShape) { _ in onCommit() }
 
-            Toggle(L("Hiện khung mẫu ext1 / ext2", "Preview spare slots ext1 / ext2"), isOn: $showSparePreview)
-                .font(.footnote)
-
             GeometryReader { geo in
                 let size = geo.size
                 ZStack {
@@ -68,26 +65,24 @@ struct HudLayoutPicker: View {
                         .frame(width: size.width * 0.32, height: size.height * 0.72)
                         .position(x: size.width * 0.16, y: size.height * 0.38)
                         .clipShape(outline(size))
-                    if settings.showClock {
-                        // Right corridor highlight (>= 66%) for clock pill
-                        Rectangle()
-                            .fill(Color.white.opacity(0.06))
-                            .overlay(
-                                Rectangle()
-                                    .strokeBorder(Color.white.opacity(0.28), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
-                            )
-                            .frame(width: size.width * 0.34, height: size.height * 0.72)
-                            .position(x: size.width * 0.83, y: size.height * 0.38)
-                            .clipShape(outline(size))
-                    }
+                    // Right corridor highlight (>= 66%) for clock, camera & traffic light
+                    Rectangle()
+                        .fill(Color.white.opacity(0.06))
+                        .overlay(
+                            Rectangle()
+                                .strokeBorder(Color.white.opacity(0.28), style: StrokeStyle(lineWidth: 1, dash: [4, 4]))
+                        )
+                        .frame(width: size.width * 0.34, height: size.height * 0.72)
+                        .position(x: size.width * 0.83, y: size.height * 0.38)
+                        .clipShape(outline(size))
 
                     draggableWidget(.trip, size: size, label: "42 km/h\n3,2 km\n6 phút", w: 0.22, h: 0.24, tint: Color(white: 0.16))
                     draggableWidget(.sl, size: size, label: "50", w: 0.14, h: 0.12, tint: .white, textColor: .black, border: .red, isCircle: true)
                         .opacity(settings.showSpeedLimit ? 1 : 0.45)
-                    if showSparePreview {
-                        draggableWidget(.ext1, size: size, label: "EXT 1", w: 0.20, h: 0.08, tint: .indigo)
-                        draggableWidget(.ext2, size: size, label: "EXT 2", w: 0.20, h: 0.08, tint: .orange)
-                    }
+                    draggableWidget(.ext1, size: size, label: "CAM", w: 0.14, h: 0.12, tint: .red, border: .white, isCircle: true)
+                        .opacity(settings.showAlerts ? 1 : 0.45)
+                    draggableWidget(.ext2, size: size, label: "🚦", w: 0.12, h: 0.15, tint: Color(white: 0.14), border: Color.white.opacity(0.4))
+                        .opacity(settings.showAlerts ? 1 : 0.45)
                     if settings.showClock {
                         draggableWidget(.clk, size: size, label: "09:41", w: 0.19, h: 0.07, tint: Color(white: 0.18))
                     }
@@ -149,12 +144,20 @@ struct HudLayoutPicker: View {
         if slot == .clk {
             return ClockZone.clamp(raw, shape: shape)
         }
-        // Left corridor: x in [0.11, 0.26] (keeps entire widget inside 0..32% corridor), y above turn panel [0.12, 0.76].
-        let minX: CGFloat = shape == .round ? 0.16 : 0.12
-        let maxX: CGFloat = 0.26
         let minY: CGFloat = shape == .round ? 0.18 : 0.12
         let maxY: CGFloat = slot == .sl ? 0.77 : 0.68
-        return CGPoint(x: min(max(raw.x, minX), maxX), y: min(max(raw.y, minY), maxY))
+        let y = min(max(raw.y, minY), maxY)
+        if slot == .ext1 || slot == .ext2 {
+            // Allow dragging Camera / Traffic Light in either left or right corridor
+            if raw.x >= 0.5 {
+                let rMin: CGFloat = 0.74
+                let rMax: CGFloat = shape == .round ? 0.84 : 0.88
+                return CGPoint(x: min(max(raw.x, rMin), rMax), y: y)
+            }
+        }
+        let minX: CGFloat = shape == .round ? 0.16 : 0.12
+        let maxX: CGFloat = 0.26
+        return CGPoint(x: min(max(raw.x, minX), maxX), y: y)
     }
 
     private func draggableWidget(_ slot: Slot, size: CGSize, label: String, w: CGFloat, h: CGFloat,
