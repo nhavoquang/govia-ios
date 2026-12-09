@@ -35,9 +35,9 @@ final class WatchSettings: ObservableObject {
         var id: Int { rawValue }
         var label: String {
             switch self {
-            case .light: return L("Nhẹ (Fit 3/4)", "Light")
+            case .light: return L("Thấp", "Low")
             case .medium: return L("Vừa", "Medium")
-            case .full: return L("Đầy đủ (GT)", "Full")
+            case .full: return L("Cao", "High")
             }
         }
     }

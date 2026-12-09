@@ -15,6 +15,9 @@ struct SettingsScreen: View {
     @State private var versionTapCount = 0
     @State private var lastVersionTap = Date.distantPast
     @State private var showLogScreen = false
+    @State private var showSimPassAlert = false
+    @State private var simPassInput = ""
+    @State private var simPassError = false
     @AppStorage(L10n.key) private var appLanguage = "system"
     @AppStorage("routeSimEnabled") private var routeSimEnabled = false
     @AppStorage(VoiceGuidance.enabledKey) private var voiceEnabled = true
@@ -46,6 +49,25 @@ struct SettingsScreen: View {
             .navigationTitle(L("Cài đặt", "Settings"))
             .navigationDestination(isPresented: $showLogScreen) {
                 WatchLogScreen(link: link)
+            }
+            .alert(L("Mật khẩu chế độ Test", "Test mode password"), isPresented: $showSimPassAlert) {
+                SecureField(L("Nhập mật khẩu", "Enter password"), text: $simPassInput)
+                Button(L("Xác nhận", "Confirm")) {
+                    if simPassInput.trimmingCharacters(in: .whitespacesAndNewlines) == "govia2026" {
+                        routeSimEnabled = true
+                        simPassError = false
+                    } else {
+                        simPassError = true
+                    }
+                    simPassInput = ""
+                }
+                Button(L("Hủy", "Cancel"), role: .cancel) {
+                    simPassInput = ""
+                }
+            } message: {
+                Text(simPassError
+                     ? L("Mật khẩu không đúng. Vui lòng thử lại.", "Incorrect password. Please try again.")
+                     : L("Nhập mật khẩu để bật chế độ giả lập chạy tuyến.", "Enter the password to enable Route Simulator."))
             }
         }
         .onAppear(perform: refreshNotifications)
@@ -198,7 +220,18 @@ struct SettingsScreen: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Toggle(isOn: $routeSimEnabled) {
+            Toggle(isOn: Binding(
+                get: { routeSimEnabled },
+                set: { wantOn in
+                    if wantOn {
+                        simPassInput = ""
+                        simPassError = false
+                        showSimPassAlert = true
+                    } else {
+                        routeSimEnabled = false
+                    }
+                }
+            )) {
                 HStack(spacing: 12) {
                     IconTile(symbol: "play.circle.fill", color: .purple)
                     VStack(alignment: .leading, spacing: 2) {
@@ -411,7 +444,7 @@ struct WatchSettingsSection: View {
                 Toggle(isOn: $settings.showBlocks) {
                     HStack(spacing: 12) {
                         IconTile(symbol: "building.2.fill", color: .indigo)
-                        Text(L("Khối nhà phẳng 2D (GT)", "2D building blocks (GT)"))
+                        Text(L("Khối nhà phẳng 2D", "2D building blocks"))
                     }
                 }
                 .onChange(of: settings.showBlocks) { _ in nav.syncWatchSettingsNow() }
