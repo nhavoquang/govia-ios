@@ -419,6 +419,21 @@ private struct GameMode25DSection: View {
                 .pickerStyle(.segmented)
                 .onChange(of: settings.watchViewMode) { _ in nav.syncWatchSettingsNow() }
 
+                if settings.watchViewMode == .vector2D {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(L("Nhịp vẽ bản đồ vector (thử)", "Vector redraw interval (test)"))
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.top, 4)
+                        Picker("", selection: $settings.vecDt) {
+                            ForEach(0..<WatchSettings.vecDtTable.count, id: \.self) { i in
+                                Text(i == 0 ? L("Tự động", "Automatic") : "\(WatchSettings.vecDtTable[i]) ms").tag(i)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .onChange(of: settings.vecDt) { _ in nav.syncWatchSettingsNow() }
+                    }
+                }
+
                 if settings.hdImageMode {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(L("Loại bản đồ HD", "HD Map Style"))
@@ -448,6 +463,7 @@ private struct GameMode25DSection: View {
                             }
                         }
                         .pickerStyle(.menu)
+                        .onChange(of: settings.hdTestMode) { _ in nav.syncWatchSettingsNow() }
 
                         HStack(spacing: 10) {
                             HDDetailChip(

@@ -42,16 +42,16 @@ enum WatchMapSnapshotter {
         let pacingMs: Int
         /// true = the map is drawn north-up and the watch rotates it to the heading (sent in `nu`).
         var northUp = false
+        /// Image messages in flight at once.
+        var window = 1
     }
+    /// Tile sending options (Settings > 2D HD): the picture is a 3x3 ring of north-up tiles, one at a time.
     static let testModes: [TestMode] = [
-        TestMode(label: "0 · RLE 64 màu, mảnh nhỏ, nghỉ 25ms (hiện tại)", scale: 2, format: 0, payloadBytes: 420, pacingMs: 25),
-        TestMode(label: "1 · RLE 64 màu, mảnh lớn, không nghỉ", scale: 2, format: 0, payloadBytes: 560, pacingMs: 0),
-        TestMode(label: "2 · PNG (màu giảm), mảnh 560 B", scale: 2, format: 1, payloadBytes: 560, pacingMs: 0),
-        TestMode(label: "3 · RLE, tin rất lớn (1500 B)", scale: 2, format: 0, payloadBytes: 1500, pacingMs: 0),
-        TestMode(label: "4 · PNG, tin rất lớn (3000 B)", scale: 2, format: 1, payloadBytes: 3000, pacingMs: 0),
-        TestMode(label: "5 · RLE, phóng 3x, mảnh lớn", scale: 3, format: 0, payloadBytes: 560, pacingMs: 0),
-        TestMode(label: "6 · Hướng Bắc, đồng hồ xoay (RLE 1500 B, phóng 4x)", scale: 4, format: 0, payloadBytes: 1500, pacingMs: 0, northUp: true),
-        TestMode(label: "7 · Hướng Bắc, đồng hồ xoay (PNG 3000 B, phóng 4x)", scale: 4, format: 1, payloadBytes: 3000, pacingMs: 0, northUp: true),
+        TestMode(label: "0 · Mảnh 128 px, tin 1500 B, gửi lần lượt", scale: 3, format: 0, payloadBytes: 1500, pacingMs: 0),
+        TestMode(label: "1 · Mảnh 128 px, tin 1500 B, 4 gói cùng lúc", scale: 3, format: 0, payloadBytes: 1500, pacingMs: 0, window: 4),
+        TestMode(label: "2 · Mảnh 128 px, tin 560 B, gửi lần lượt", scale: 3, format: 0, payloadBytes: 560, pacingMs: 0),
+        TestMode(label: "3 · Mảnh 128 px, tin 560 B, 4 gói cùng lúc", scale: 3, format: 0, payloadBytes: 560, pacingMs: 0, window: 4),
+        TestMode(label: "4 · Mảnh phóng 4x (rộng hơn, mờ hơn), 4 gói cùng lúc", scale: 4, format: 0, payloadBytes: 1500, pacingMs: 0, window: 4),
     ]
     static func testMode(_ i: Int) -> TestMode { testModes[min(max(i, 0), testModes.count - 1)] }
 
@@ -64,7 +64,7 @@ enum WatchMapSnapshotter {
     private static let lookAheadFrac = 0.08
 
     /// Visible ground height of the whole screen, in metres.
-    private static func visibleHeightM(_ zoom: WatchSettings.Zoom) -> Double {
+    static func visibleHeightM(_ zoom: WatchSettings.Zoom) -> Double {
         switch zoom {
         case .near: return 300
         case .medium: return 450
@@ -91,12 +91,13 @@ enum WatchMapSnapshotter {
         routeCoords: [CLLocationCoordinate2D],
         offRouteGuide: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)? = nil,
         round: Bool = false,
-        mode: Int = 0
+        mode: Int = 0,
+        tileSlot: Int? = nil
     ) async -> Frame? {
         let isLight = style.isLight
         let tm = testMode(mode)
-        let nu = tm.northUp
-        let (w, h) = imageSize(round: round, scale: tm.scale, northUp: nu)
+        let nu = tm.northUp || tileSlot != nil
+        let (w, h) = tileSlot != nil ? (tileSize, tileSize) : imageSize(round: round, scale: tm.scale, northUp: nu)
         let scr = screenSize(round: round)
         let scrImgH = Double(scr.h / tm.scale)
         let mpp = visibleHeightM(zoom) / scrImgH
@@ -201,7 +202,9 @@ enum WatchMapSnapshotter {
         let meta = String(format: ",\"c\":[%.5f,%.5f],\"h\":%d,\"q\":%d,\"w\":%d,\"x\":%d,\"k\":%d",
                           center.latitude, center.longitude, Int(camHeading.rounded()) % 360,
                           Int((mpp * 100).rounded()), w, h, tm.scale) + (nu ? ",\"nu\":1" : "")
-        if tm.format != 0 {
+        // A tile: the watch needs the slot and tile size in every piece (pieces may arrive in any order).
+        let common = tileSlot.map { ",\"s\":\($0),\"w\":\(w)" } ?? ""
+        if tm.format != 0 && tileSlot == nil {
             // PNG / JPEG: the watch writes the bytes to a file (`o` = byte offset) and its own decoder shows it.
             let data: Data?
             if tm.format == 1 {
@@ -239,7 +242,7 @@ enum WatchMapSnapshotter {
             guard !cur.isEmpty else { return }
             let b64 = Data(cur).base64EncodedString()
             let extra = chunks.isEmpty ? meta : ""
-            chunks.append("{\"t\":\"img\",\"id\":\(id),\"i\":\(chunks.count),\"n\":@@N@@,\"o\":\(curStart)\(extra),\"d\":\"\(b64)\"}")
+            chunks.append("{\"t\":\"img\",\"id\":\(id),\"i\":\(chunks.count),\"n\":@@N@@,\"o\":\(curStart)\(common)\(extra),\"d\":\"\(b64)\"}")
             curStart += curPx
             cur.removeAll(keepingCapacity: true)
             curPx = 0
@@ -264,6 +267,63 @@ enum WatchMapSnapshotter {
         let n = chunks.count
         chunks = chunks.map { $0.replacingOccurrences(of: "@@N@@", with: String(n)) }
         return Frame(id: id, chunks: chunks, byteCount: chunks.reduce(0) { $0 + $1.utf8.count })
+    }
+
+    // MARK: - Tile grid (fixed world grid anchored at the first rider position)
+
+    static let tileSize = 128
+
+    struct TileKey: Hashable { let i: Int; let j: Int }
+
+    /// Ground size of one tile in metres.
+    static func tileMeters(zoom: WatchSettings.Zoom, round: Bool, scale: Int) -> Double {
+        let mpp = visibleHeightM(zoom) / Double(screenSize(round: round).h / scale)
+        return Double(tileSize) * mpp
+    }
+
+    private static func local(_ c: CLLocationCoordinate2D, _ a: CLLocationCoordinate2D) -> (x: Double, y: Double) {
+        ((c.longitude - a.longitude) * cos(a.latitude * .pi / 180) * 111_320, (c.latitude - a.latitude) * 110_540)
+    }
+
+    static func tileKey(_ c: CLLocationCoordinate2D, anchor: CLLocationCoordinate2D, tileM: Double) -> TileKey {
+        let p = local(c, anchor)
+        return TileKey(i: Int((p.x / tileM).rounded(.down)), j: Int((p.y / tileM).rounded(.down)))
+    }
+
+    static func tileCenter(_ k: TileKey, anchor: CLLocationCoordinate2D, tileM: Double) -> CLLocationCoordinate2D {
+        let x = (Double(k.i) + 0.5) * tileM, y = (Double(k.j) + 0.5) * tileM
+        return CLLocationCoordinate2D(latitude: anchor.latitude + y / 110_540,
+                                      longitude: anchor.longitude + x / (cos(anchor.latitude * .pi / 180) * 111_320))
+    }
+
+    /// The missing tile of the 3x3 ring around the rider that is nearest to a point ahead of the rider.
+    static func nextTile(center: CLLocationCoordinate2D, headingDeg: Double, aheadFrac: Double,
+                         anchor: CLLocationCoordinate2D, tileM: Double, have: Set<TileKey>) -> TileKey? {
+        let me = tileKey(center, anchor: anchor, tileM: tileM)
+        let p = local(center, anchor)
+        let hr = headingDeg * .pi / 180
+        let ax = p.x + sin(hr) * tileM * aheadFrac, ay = p.y + cos(hr) * tileM * aheadFrac
+        var best: (TileKey, Double)?
+        for di in -1...1 {
+            for dj in -1...1 {
+                let k = TileKey(i: me.i + di, j: me.j + dj)
+                if have.contains(k) { continue }
+                let cx = (Double(k.i) + 0.5) * tileM, cy = (Double(k.j) + 0.5) * tileM
+                let d = hypot(cx - ax, cy - ay)
+                if best == nil || d < best!.1 { best = (k, d) }
+            }
+        }
+        return best?.0
+    }
+
+    /// Slot to reuse: the one holding the tile farthest from the rider's tile.
+    static func farthestSlot(_ slots: [TileKey?], from me: TileKey) -> Int {
+        var best = 0, bestD = -1
+        for (n, s) in slots.enumerated() {
+            let d = s.map { max(abs($0.i - me.i), abs($0.j - me.j)) } ?? 99
+            if d > bestD { bestD = d; best = n }
+        }
+        return best
     }
 
     // MARK: - Map sources

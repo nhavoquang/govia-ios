@@ -114,6 +114,10 @@ final class NavModel: ObservableObject {
     private var imgFrameSeq: Int = 0
     private var lastImgSentAt: Date = .distantPast
     private var lastImgCoord: CLLocationCoordinate2D?
+    /// 2D HD tiles: what each of the watch's 9 tile slots holds, the slot being sent, and the grid origin.
+    private var tileSlots: [WatchMapSnapshotter.TileKey?] = Array(repeating: nil, count: 9)
+    private var tilePending: Int?
+    private var tileAnchor: CLLocationCoordinate2D?
     private var lastImgHeading: Double = -999
     private var lastImgOffState: Int = -1
     private var imgRenderTask: Task<Void, Never>?
@@ -613,8 +617,27 @@ final class NavModel: ObservableObject {
             _ = await watchLink.sendLive(packets)
         }
 
-        // In 2D HD Map Image mode (`g25 = 2`), render & stream a compact 240x240 JPEG map snapshot.
+        // 2D HD Map Image mode: the watch holds a 3x3 ring of north-up map tiles on a fixed world grid and slides and
+        // rotates them with the live position. Here we send, one at a time, the missing tile nearest ahead of the rider.
+        // Drop a queued tile the rider has already left far behind (never keep sending old pictures).
+        if watchSettings.hdImageMode, watchLink.hasPendingImageChunks, let p = tilePending, let k = tileSlots[p], let an = tileAnchor {
+            let tmm = WatchMapSnapshotter.testMode(watchSettings.hdTestMode)
+            let tm2 = WatchMapSnapshotter.tileMeters(zoom: watchSettings.zoom, round: watchSettings.faceShape == .round, scale: tmm.scale)
+            let me2 = WatchMapSnapshotter.tileKey(location.coordinate, anchor: an, tileM: tm2)
+            if max(abs(k.i - me2.i), abs(k.j - me2.j)) > 2 {
+                watchLink.clearPendingImageChunks()
+                tileSlots[p] = nil
+                tilePending = nil
+            }
+        }
         if watchSettings.hdImageMode, imgRenderTask == nil, !watchLink.hasPendingImageChunks {
+            if lastImgCoord == nil {
+                tileSlots = Array(repeating: nil, count: 9)
+                tilePending = nil
+                lastImgCoord = location.coordinate
+            }
+            if let p = tilePending, watchLink.imgFrameFailed { tileSlots[p] = nil }
+            tilePending = nil
             let center = (offState == 0 ? snappedCoord : nil) ?? location.coordinate
             let baseHeading: Double
             if speedKmh >= 7 && location.course >= 0 {
@@ -628,70 +651,65 @@ final class NavModel: ObservableObject {
             } else {
                 baseHeading = 0
             }
-            let hdgDeg = (baseHeading + Double(watchSettings.wristOffsetDeg) + 360.0).truncatingRemainder(dividingBy: 360.0)
-            let elapsed = now.timeIntervalSince(lastImgSentAt)
-            let movedM: Double = lastImgCoord.map {
-                CLLocation(latitude: center.latitude, longitude: center.longitude)
-                    .distance(from: CLLocation(latitude: $0.latitude, longitude: $0.longitude))
-            } ?? 999
-            let turnDeg = lastImgHeading < -900 ? 999 : Self.angleDiffDeg(hdgDeg, lastImgHeading)
-            let offChanged = offState != lastImgOffState
-            // The watch slides the last frame with every `pos` packet, so a new frame is only needed once the rider
-            // has moved a few metres or turned; while one is still being sent nothing new is rendered.
-            let sharpTurn = turnDeg >= 20 && elapsed >= 0.8
-            let normalUpdate = elapsed >= 1.0 && (movedM >= 7 || turnDeg >= 10 || elapsed >= 4.0)
-            // Use `lastImgCoord == nil` (reset on route start / reroute / settings change) instead of `force`
-            // so RouteSimulator's frequent `force: true` ticks never flood snapshot rendering.
-            let shouldRender = lastImgCoord == nil || offChanged || sharpTurn || normalUpdate
-            if shouldRender {
+            let tm = WatchMapSnapshotter.testMode(watchSettings.hdTestMode)
+            let zoom = watchSettings.zoom
+            let isRound = watchSettings.faceShape == .round
+            let tileM = WatchMapSnapshotter.tileMeters(zoom: zoom, round: isRound, scale: tm.scale)
+            if tileAnchor == nil { tileAnchor = center }
+            let anchor = tileAnchor ?? center
+            let have = Set(tileSlots.compactMap { $0 })
+            if let key = WatchMapSnapshotter.nextTile(center: center, headingDeg: baseHeading, aheadFrac: speedKmh >= 7 ? 0.6 : 0,
+                                                      anchor: anchor, tileM: tileM, have: have) {
+                let riderKey = WatchMapSnapshotter.tileKey(center, anchor: anchor, tileM: tileM)
+                let slot = tileSlots.firstIndex(where: { $0 == nil }) ?? WatchMapSnapshotter.farthestSlot(tileSlots, from: riderKey)
+                tileSlots[slot] = key
+                tilePending = slot
                 imgFrameSeq += 1
                 let frameId = imgFrameSeq
-                let zoom = watchSettings.zoom
+                let tc = WatchMapSnapshotter.tileCenter(key, anchor: anchor, tileM: tileM)
+                // Route points in and around this tile (with their neighbours so the line stays continuous).
+                let all = route?.coordinates ?? []
+                let tcLoc = CLLocation(latitude: tc.latitude, longitude: tc.longitude)
+                let near = all.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude).distance(from: tcLoc) <= tileM * 1.1 }
+                var coords: [CLLocationCoordinate2D] = []
+                for n in all.indices where near[n] || (n > 0 && near[n - 1]) || (n + 1 < all.count && near[n + 1]) {
+                    coords.append(all[n])
+                }
                 let style = watchSettings.hdMapStyle
                 let showPOI = watchSettings.hdShowPOI
                 let showBuildings = watchSettings.hdShowBuildings
-                let isRound = watchSettings.faceShape == .round
                 let testMode = watchSettings.hdTestMode
-                let coords = routeAhead(route?.coordinates ?? [], from: center)
-                let guide: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)?
-                if offState == 1, let target = snappedCoord {
-                    guide = (location.coordinate, target)
-                } else {
-                    guide = nil
-                }
                 lastImgSentAt = now
-                lastImgCoord = center
-                lastImgHeading = hdgDeg
-                lastImgOffState = offState
                 imgRenderTask = Task { [weak self] in
                     defer { self?.imgRenderTask = nil }
                     let renderStart = Date()
                     guard let frame = await WatchMapSnapshotter.renderFrame(
                         id: frameId,
-                        center: center,
-                        headingDeg: hdgDeg,
+                        center: tc,
+                        headingDeg: 0,
                         zoom: zoom,
                         style: style,
                         showPOI: showPOI,
                         showBuildings: showBuildings,
                         routeCoords: coords,
-                        offRouteGuide: guide,
                         round: isRound,
-                        mode: testMode
+                        mode: testMode,
+                        tileSlot: slot
                     ) else {
                         if let self, !Task.isCancelled {
                             let why = WatchMapSnapshotter.lastFailure.replacingOccurrences(of: "\"", with: "")
-                            self.watchLink.diag("img F\(frameId) FAILED (\(why)) after \(Int(Date().timeIntervalSince(renderStart) * 1000))ms")
+                            self.tileSlots[slot] = nil
+                            self.watchLink.diag("tile T\(frameId) FAILED (\(why)) after \(Int(Date().timeIntervalSince(renderStart) * 1000))ms")
                             await self.watchLink.sendImageFrame(["{\"t\":\"dbg\",\"m\":\"RND \(why)\"}"])
                         }
                         return
                     }
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled else { self?.tileSlots[slot] = nil; return }
                     guard let self, self.activeWatchRouteId != nil, self.watchSettings.hdImageMode else { return }
-                    let tm = WatchMapSnapshotter.testMode(testMode)
-                    self.watchLink.diag("img F\(frameId) mode \(testMode) \(frame.chunks.count) chunks \(frame.byteCount) B render \(Int(Date().timeIntervalSince(renderStart) * 1000))ms")
+                    self.watchLink.diag("tile T\(frameId) slot \(slot) (\(key.i),\(key.j)) \(frame.chunks.count) chunks \(frame.byteCount) B render \(Int(Date().timeIntervalSince(renderStart) * 1000))ms")
                     self.watchLink.imgPacingNs = UInt64(tm.pacingMs) * 1_000_000
-                    self.watchLink.imgModeTag = "M\(testMode)"
+                    self.watchLink.imgWindow = tm.window
+                    self.watchLink.imgModeTag = "T\(testMode) s\(slot)"
                     await self.watchLink.sendImageFrame(frame.chunks)
                 }
             }

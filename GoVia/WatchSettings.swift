@@ -119,6 +119,9 @@ final class WatchSettings: ObservableObject {
     @Published var hdShowBuildings: Bool { didSet { save() } }
     /// Temporary: how the HD picture is sent (see `WatchMapSnapshotter.testModes`).
     @Published var hdTestMode: Int { didSet { save() } }
+    /// Temporary: 2D vector frame interval on the watch (index into `vecDtTable`; 0 = automatic).
+    @Published var vecDt: Int { didSet { save() } }
+    static let vecDtTable = [0, 100, 150, 200, 280, 400]
     var gameMode25D: Bool { watchViewMode == .cockpit25D }
     var hdImageMode: Bool { watchViewMode == .hdImage2D }
     /// Wrist Angle Offset in degrees [-90, +90] for comfortable riding angle.
@@ -171,7 +174,8 @@ final class WatchSettings: ObservableObject {
         hdMapStyle = HDMapStyle(rawValue: defaults.string(forKey: "watch.hdStyle") ?? "") ?? .darkSimple
         hdShowPOI = defaults.object(forKey: "watch.hdPoi") as? Bool ?? false
         hdShowBuildings = defaults.object(forKey: "watch.hdBld") as? Bool ?? false
-        hdTestMode = defaults.object(forKey: "watch.hdTest") as? Int ?? 5
+        hdTestMode = defaults.object(forKey: "watch.hdTest") as? Int ?? 1
+        vecDt = defaults.integer(forKey: "watch.vecDt")
         wristOffsetDeg = max(-90, min(90, defaults.integer(forKey: "watch.wo")))
         needsSync = defaults.bool(forKey: "watch.needsSync")
     }
@@ -206,6 +210,7 @@ final class WatchSettings: ObservableObject {
         defaults.set(hdShowPOI, forKey: "watch.hdPoi")
         defaults.set(hdShowBuildings, forKey: "watch.hdBld")
         defaults.set(hdTestMode, forKey: "watch.hdTest")
+        defaults.set(vecDt, forKey: "watch.vecDt")
         defaults.set(wristOffsetDeg, forKey: "watch.wo")
         needsSync = true
         defaults.set(true, forKey: "watch.needsSync")
@@ -236,12 +241,9 @@ final class WatchSettings: ObservableObject {
     }
 
     /// Dynamic quality parameters driven from iOS -> Watch so Fit 3/4 stay light while GT/future watches run richer.
+    /// Minimum time between two map redraws on the watch; 0 = the watch picks it from its own draw time.
     var dynamicFrameIntervalMs: Int {
-        switch roadDetail {
-        case .light: return 280
-        case .medium: return 240
-        case .full: return 180
-        }
+        Self.vecDtTable[min(max(vecDt, 0), Self.vecDtTable.count - 1)]
     }
     var dynamicSmoothRadiusM: Int { roadDetail == .full ? 240 : 160 }
     var dynamicMaxLabels: Int { roadDetail == .full ? 6 : 3 }

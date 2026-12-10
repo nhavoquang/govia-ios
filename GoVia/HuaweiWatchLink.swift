@@ -198,6 +198,13 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     /// Pause between image messages, and a tag shown with the stats on the watch (set by the test mode).
     var imgPacingNs: UInt64 = 25_000_000
     var imgModeTag = "M0"
+    /// How many image messages may be in flight at once (1 = wait for each acknowledgement).
+    var imgWindow = 1
+    /// true when the last image frame was dropped because a message failed.
+    var imgFrameFailed = false
+    /// Position packets sent while an image frame was in progress (shown in the TX stat), and when the last one left.
+    private var posDuringImg = 0
+    private var lastPosTxAt = Date.distantPast
     private func dbgMessage(_ text: String) -> String { "{\"t\":\"dbg\",\"m\":\"\(text)\"}" }
     var hasPendingImageChunks: Bool { !queuedImgChunks.isEmpty }
     func clearPendingImageChunks() { queuedImgChunks.removeAll() }
@@ -452,7 +459,9 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     /// so `cfg` and `pos` packets always preempt image chunks immediately.
     func sendImageFrame(_ chunks: [String]) async {
         imgSentCount = 0
+        imgFrameFailed = false
         imgTotalCount = chunks.count
+        posDuringImg = 0
         imgStartedAt = Date()
         queuedImgChunks = chunks
         _ = await drainLiveQueue()
@@ -469,8 +478,12 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                 queuedCfg = nil
                 let code = await sendOne(cfg)
                 if code != 0 && code != 207 { ok = false; break }
-            } else if let pos = queuedPos {
+            } else if let pos = queuedPos, queuedImgChunks.isEmpty || Date().timeIntervalSince(lastPosTxAt) >= 1.6 {
+                // While image pieces are waiting, send a position packet at most every 1.6 s: each packet costs one
+                // full acknowledgement round trip that the picture would otherwise use.
                 queuedPos = nil
+                lastPosTxAt = Date()
+                if !queuedImgChunks.isEmpty { posDuringImg += 1 }
                 let code = await sendOne(pos)
                 if code != 0 && code != 207 { ok = false; break }
             } else if let vp = queuedVp {
@@ -480,11 +493,30 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
             } else if !queuedImgChunks.isEmpty {
                 let chunk = queuedImgChunks.removeFirst()
                 let isDbg = chunk.hasPrefix("{\"t\":\"dbg\"")
-                let code = await sendOne(chunk)
+                var code: Int
+                if imgWindow > 1 && !isDbg {
+                    // Send up to `imgWindow` pieces at once; the watch places each by its offset, so order does not matter.
+                    var batch = [chunk]
+                    while batch.count < imgWindow, let nx = queuedImgChunks.first, !nx.hasPrefix("{\"t\":\"dbg\"") {
+                        batch.append(queuedImgChunks.removeFirst())
+                    }
+                    code = 0
+                    let results = await withTaskGroup(of: Int.self) { group -> [Int] in
+                        for m in batch { group.addTask { @MainActor in await self.sendOne(m) } }
+                        var r: [Int] = []
+                        for await c in group { r.append(c) }
+                        return r
+                    }
+                    for c in results where c != 0 && c != 207 { code = c }
+                    if code == 0 || code == 207 { imgSentCount += batch.count - 1 }
+                } else {
+                    code = await sendOne(chunk)
+                }
                 if code != 0 && code != 207 {
                     queuedImgChunks.removeAll()
                     // Try to tell the watch where the frame stopped (kept for the next drain).
                     if !isDbg { queuedImgChunks = [dbgMessage("\(imgModeTag) TXFAIL c\(code) \(imgSentCount)/\(imgTotalCount)")] }
+                    imgFrameFailed = true
                     diag("img send failed code \(code) after \(imgSentCount)/\(imgTotalCount)")
                     ok = false
                     break
@@ -492,7 +524,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                 if !isDbg { imgSentCount += 1 }
                 if queuedImgChunks.isEmpty && !isDbg {
                     let ms = Int(Date().timeIntervalSince(imgStartedAt) * 1000)
-                    queuedImgChunks = [dbgMessage("\(imgModeTag) TX\(imgSentCount) \(ms)ms")]
+                    queuedImgChunks = [dbgMessage("\(imgModeTag) TX\(imgSentCount) \(ms)ms p\(posDuringImg)")]
                 }
                 // Brief 25 ms pacing between BLE image chunks so LiteOS-M parses & GCs cleanly.
                 if !queuedImgChunks.isEmpty {
