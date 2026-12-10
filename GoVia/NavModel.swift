@@ -115,6 +115,7 @@ final class NavModel: ObservableObject {
     private var lastImgSentAt: Date = .distantPast
     private var lastImgCoord: CLLocationCoordinate2D?
     private var lastImgHeading: Double = -999
+    private var lastImgOffState: Int = -1
     private var imgRenderTask: Task<Void, Never>?
     @Published private(set) var lastLiveLocation: CLLocation?
     private var liveBeaconTask: Task<Void, Never>?
@@ -317,6 +318,7 @@ final class NavModel: ObservableObject {
         imgRenderTask = nil
         lastImgCoord = nil
         lastImgSentAt = .distantPast
+        lastImgOffState = -1
         watchLink.clearPendingImageChunks()
         liveBeaconTask?.cancel()
         liveBeaconTask = nil
@@ -381,9 +383,11 @@ final class NavModel: ObservableObject {
         var snappedTraveledM: Int?
         var nextTurnDistM: Int?
         var snappedCoord: CLLocationCoordinate2D?
+        var snappedHeadingDeg: Double?
         var upcomingStreet = ""
         if let wRoute = watchRoute, wRoute.route.count >= 2,
            let snap = WatchPacker.snapPoint(WatchPacker.project(location.coordinate, origin: wRoute.origin), to: wRoute.route) {
+            snappedHeadingDeg = snap.headingDeg
             // Unproject snapped point back to lat/lon so `vp` extraction stays centered on the road despite GPS jitter.
             let latRad = wRoute.origin.latitude * .pi / 180
             snappedCoord = CLLocationCoordinate2D(
@@ -583,31 +587,47 @@ final class NavModel: ObservableObject {
         // In 2D HD Map Image mode (`g25 = 2`), render & stream a compact 240x240 JPEG map snapshot.
         if watchSettings.hdImageMode, imgRenderTask == nil, !watchLink.hasPendingImageChunks {
             let center = (offState == 0 ? snappedCoord : nil) ?? location.coordinate
-            let hdgDeg: Double
+            let baseHeading: Double
             if speedKmh >= 7 && location.course >= 0 {
-                hdgDeg = location.course
+                baseHeading = location.course
             } else if let lh = lockedHeading {
-                hdgDeg = Double(lh)
+                baseHeading = Double(lh)
+            } else if let sh = snappedHeadingDeg {
+                baseHeading = sh
+            } else if let coords = route?.coordinates, coords.count >= 2 {
+                baseHeading = Self.bearingDeg(from: coords[0], to: coords[1])
             } else {
-                hdgDeg = 0
+                baseHeading = 0
             }
+            let hdgDeg = (baseHeading + Double(watchSettings.wristOffsetDeg) + 360.0).truncatingRemainder(dividingBy: 360.0)
             let elapsed = now.timeIntervalSince(lastImgSentAt)
             let movedM: Double = lastImgCoord.map {
                 CLLocation(latitude: center.latitude, longitude: center.longitude)
                     .distance(from: CLLocation(latitude: $0.latitude, longitude: $0.longitude))
             } ?? 999
             let turnDeg = lastImgHeading < -900 ? 999 : Self.angleDiffDeg(hdgDeg, lastImgHeading)
-            let shouldRender = force || lastImgCoord == nil ||
-                (elapsed >= 2.0 && (movedM >= 18 || turnDeg >= 14 || elapsed >= 4.5))
+            let offChanged = offState != lastImgOffState
+            let sharpTurn = turnDeg >= 25 && elapsed >= 1.1
+            let normalUpdate = elapsed >= 2.0 && (movedM >= 18 || turnDeg >= 14 || elapsed >= 4.5)
+            // Use `lastImgCoord == nil` (reset on route start / reroute / settings change) instead of `force`
+            // so RouteSimulator's frequent `force: true` ticks never flood snapshot rendering.
+            let shouldRender = lastImgCoord == nil || offChanged || sharpTurn || normalUpdate
             if shouldRender {
                 imgFrameSeq += 1
                 let frameId = imgFrameSeq
                 let zoom = watchSettings.zoom
                 let isLight = watchSettings.theme == .light
                 let coords = route?.coordinates ?? []
+                let guide: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)?
+                if offState == 1, let target = snappedCoord {
+                    guide = (location.coordinate, target)
+                } else {
+                    guide = nil
+                }
                 lastImgSentAt = now
                 lastImgCoord = center
                 lastImgHeading = hdgDeg
+                lastImgOffState = offState
                 imgRenderTask = Task { [weak self] in
                     defer { self?.imgRenderTask = nil }
                     guard let frame = await WatchMapSnapshotter.renderFrame(
@@ -616,7 +636,8 @@ final class NavModel: ObservableObject {
                         headingDeg: hdgDeg,
                         zoom: zoom,
                         isLight: isLight,
-                        routeCoords: coords
+                        routeCoords: coords,
+                        offRouteGuide: guide
                     ), !Task.isCancelled else { return }
                     guard let self, self.activeWatchRouteId != nil, self.watchSettings.hdImageMode else { return }
                     await self.watchLink.sendImageFrame(frame.chunks)
@@ -1100,6 +1121,13 @@ final class NavModel: ObservableObject {
         func count(_ kind: String) -> Int { messages.filter { $0.hasPrefix("{\"t\":\"" + kind + "\"") }.count }
         watchLink.diag("packets total \(messages.count) roads \(count("roads")) water \(count("water")) names \(count("names"))")
         isSending = true
+        // Cancel any in-flight HD map snapshot or queued BLE image chunks BEFORE sending the new route/reroute.
+        imgRenderTask?.cancel()
+        imgRenderTask = nil
+        watchLink.clearPendingImageChunks()
+        lastImgCoord = nil
+        lastImgSentAt = .distantPast
+        lastImgOffState = -1
         let useWatch = watchLink.canUse
         // The watch acks right after "end", often while map detail is still being sent.
         awaitingAck = routeId

@@ -23,7 +23,8 @@ enum WatchMapSnapshotter {
         headingDeg: Double,
         zoom: WatchSettings.Zoom,
         isLight: Bool,
-        routeCoords: [CLLocationCoordinate2D]
+        routeCoords: [CLLocationCoordinate2D],
+        offRouteGuide: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)? = nil
     ) async -> Frame? {
         let cameraDist: CLLocationDistance
         switch zoom {
@@ -32,9 +33,10 @@ enum WatchMapSnapshotter {
         case .far: cameraDist = 1250
         }
 
-        // Shift camera center forward along heading so the rider arrow sits at ~62% height
-        // (leaving clear space above the bottom turn panel on both Fit 4 and GT 5 Pro).
-        let lookAheadM = cameraDist * 0.14
+        // MapKit's default vertical FOV is ~30 deg -> visible ground height ~= 0.536 * cameraDist.
+        // Shifting center forward by 0.065 * cameraDist places the rider coordinate cleanly at ~62%
+        // from the top, matching nav_arrow.png on both Fit 4 and GT 5 Pro.
+        let lookAheadM = cameraDist * 0.065
         let aheadCenter = offsetCoordinate(center, meters: lookAheadM, bearingDeg: headingDeg)
 
         let options = MKMapSnapshotter.Options()
@@ -114,6 +116,23 @@ enum WatchMapSnapshotter {
             cg.setStrokeColor(UIColor(red: 0.086, green: 0.702, blue: 0.604, alpha: 1).cgColor)
             cg.setLineWidth(7.0)
             cg.strokePath()
+
+            // When slightly off-route (offState == 1), draw a crisp dashed amber guide back to the route.
+            if let guide = offRouteGuide {
+                let pFrom = snapshot.point(for: guide.from)
+                let pTo = snapshot.point(for: guide.to)
+                cg.saveGState()
+                cg.setLineDash(phase: 0, lengths: [8, 6])
+                cg.setStrokeColor(UIColor(red: 1.0, green: 0.70, blue: 0.0, alpha: 1).cgColor)
+                cg.setLineWidth(5.0)
+                cg.move(to: pFrom)
+                cg.addLine(to: pTo)
+                cg.strokePath()
+                cg.setLineDash(phase: 0, lengths: [])
+                cg.setFillColor(UIColor(red: 1.0, green: 0.70, blue: 0.0, alpha: 1).cgColor)
+                cg.fillEllipse(in: CGRect(x: pTo.x - 5, y: pTo.y - 5, width: 10, height: 10))
+                cg.restoreGState()
+            }
         }
 
         // Compress JPEG cleanly under ~8.5 KB so BLE transfer stays fast (< 0.6s).
