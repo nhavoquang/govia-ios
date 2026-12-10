@@ -97,7 +97,9 @@ def main() -> int:
         name = attrs.get("name", "")
         display_name = attrs.get("displayName", "")
         ctype = attrs.get("certificateType", "")
-        if ctype == "DEVELOPMENT" and (name == "Created via API" or display_name == "Created via API"):
+        print(f"Found cert: id={cid} type={ctype} name={name!r} displayName={display_name!r}")
+        combined = f"{name} {display_name}".lower()
+        if ctype in ("DEVELOPMENT", "IOS_DEVELOPMENT") and "created via api" in combined:
             d_status, d_body = api_request(
                 "DELETE",
                 f"https://api.appstoreconnect.apple.com/v1/certificates/{cid}",
