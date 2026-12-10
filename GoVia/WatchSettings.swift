@@ -56,6 +56,31 @@ final class WatchSettings: ObservableObject {
         }
     }
 
+    /// Map visual styles for 2D HD (Image) mode on the watch (inspired by GNavi style picker).
+    enum HDMapStyle: String, CaseIterable, Identifiable {
+        case darkSimple
+        case darkModern
+        case lightModern
+        case lightSimple
+        case satellite
+
+        var id: String { rawValue }
+
+        var label: String {
+            switch self {
+            case .darkSimple: return L("Tối đơn giản", "Simple Dark")
+            case .darkModern: return L("Hiện đại tối", "Modern Dark")
+            case .lightModern: return L("Hiện đại sáng", "Modern Light")
+            case .lightSimple: return L("Sáng đơn giản", "Simple Light")
+            case .satellite: return L("Vệ tinh", "Satellite")
+            }
+        }
+
+        var isLight: Bool {
+            self == .lightModern || self == .lightSimple
+        }
+    }
+
     @Published var showClock: Bool { didSet { save() } }
     /// Centre of the time pill on each face shape, as fractions of the screen (dragged in Settings).
     /// The watch picks the one for its own shape.
@@ -87,8 +112,11 @@ final class WatchSettings: ObservableObject {
     @Published var showZoomCtrl: Bool { didSet { save() } }
     /// Dual-Mode: 0 = Live Stream `vp` (default), 1 = Offline City Tiles + Auto-Fallback.
     @Published var mapMode: Int { didSet { save() } }
-    /// Watch navigation display mode: 0 = 2D Vector Canvas, 1 = 2.5D Cockpit, 2 = 2D HD Map Image (zero-canvas, ultra-smooth on GT 5 Pro).
+    /// Watch navigation display mode: 0 = 2D Vector Canvas, 1 = 2.5D Cockpit (default), 2 = 2D HD Map Image.
     @Published var watchViewMode: WatchViewMode { didSet { save() } }
+    @Published var hdMapStyle: HDMapStyle { didSet { save() } }
+    @Published var hdShowPOI: Bool { didSet { save() } }
+    @Published var hdShowBuildings: Bool { didSet { save() } }
     var gameMode25D: Bool { watchViewMode == .cockpit25D }
     var hdImageMode: Bool { watchViewMode == .hdImage2D }
     /// Wrist Angle Offset in degrees [-90, +90] for comfortable riding angle.
@@ -133,10 +161,14 @@ final class WatchSettings: ObservableObject {
         if let rawMode = defaults.object(forKey: "watch.viewMode") as? Int,
            let parsed = WatchViewMode(rawValue: rawMode) {
             watchViewMode = parsed
+        } else if let legacy25 = defaults.object(forKey: "watch.g25") as? Bool {
+            watchViewMode = legacy25 ? .cockpit25D : .cockpit25D
         } else {
-            let legacy25 = defaults.object(forKey: "watch.g25") as? Bool ?? false
-            watchViewMode = legacy25 ? .cockpit25D : .vector2D
+            watchViewMode = .cockpit25D
         }
+        hdMapStyle = HDMapStyle(rawValue: defaults.string(forKey: "watch.hdStyle") ?? "") ?? .darkSimple
+        hdShowPOI = defaults.object(forKey: "watch.hdPoi") as? Bool ?? false
+        hdShowBuildings = defaults.object(forKey: "watch.hdBld") as? Bool ?? false
         wristOffsetDeg = max(-90, min(90, defaults.integer(forKey: "watch.wo")))
         needsSync = defaults.bool(forKey: "watch.needsSync")
     }
@@ -167,6 +199,9 @@ final class WatchSettings: ObservableObject {
         defaults.set(mapMode, forKey: "watch.mapMode")
         defaults.set(watchViewMode.rawValue, forKey: "watch.viewMode")
         defaults.set(watchViewMode == .cockpit25D, forKey: "watch.g25")
+        defaults.set(hdMapStyle.rawValue, forKey: "watch.hdStyle")
+        defaults.set(hdShowPOI, forKey: "watch.hdPoi")
+        defaults.set(hdShowBuildings, forKey: "watch.hdBld")
         defaults.set(wristOffsetDeg, forKey: "watch.wo")
         needsSync = true
         defaults.set(true, forKey: "watch.needsSync")

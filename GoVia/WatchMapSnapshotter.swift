@@ -22,10 +22,13 @@ enum WatchMapSnapshotter {
         center: CLLocationCoordinate2D,
         headingDeg: Double,
         zoom: WatchSettings.Zoom,
-        isLight: Bool,
+        style: WatchSettings.HDMapStyle,
+        showPOI: Bool,
+        showBuildings: Bool,
         routeCoords: [CLLocationCoordinate2D],
         offRouteGuide: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)? = nil
     ) async -> Frame? {
+        let isLight = style.isLight
         let cameraDist: CLLocationDistance
         switch zoom {
         case .near: cameraDist = 520
@@ -44,15 +47,36 @@ enum WatchMapSnapshotter {
         options.scale = 1.0
         options.traitCollection = UITraitCollection(userInterfaceStyle: isLight ? .light : .dark)
 
+        let poiFilter: MKPointOfInterestFilter = showPOI ? .includingAll : .excludingAll
         if #available(iOS 17.0, *) {
-            let config = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
-            config.showsTraffic = false
-            config.pointOfInterestFilter = .excludingAll
-            options.preferredConfiguration = config
+            switch style {
+            case .satellite:
+                let cfg = MKHybridMapConfiguration(elevationStyle: .flat)
+                cfg.pointOfInterestFilter = poiFilter
+                cfg.showsTraffic = false
+                options.preferredConfiguration = cfg
+            case .darkSimple, .lightSimple:
+                let cfg = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+                cfg.pointOfInterestFilter = poiFilter
+                cfg.showsTraffic = false
+                options.preferredConfiguration = cfg
+            case .darkModern, .lightModern:
+                let cfg = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .default)
+                cfg.pointOfInterestFilter = poiFilter
+                cfg.showsTraffic = false
+                options.preferredConfiguration = cfg
+            }
         } else {
-            options.mapType = .mutedStandard
-            options.pointOfInterestFilter = .excludingAll
-            options.showsBuildings = false
+            switch style {
+            case .satellite:
+                options.mapType = .hybrid
+            case .darkSimple, .lightSimple:
+                options.mapType = .mutedStandard
+            case .darkModern, .lightModern:
+                options.mapType = .standard
+            }
+            options.pointOfInterestFilter = poiFilter
+            options.showsBuildings = showBuildings
         }
 
         let camera = MKMapCamera(

@@ -616,7 +616,9 @@ final class NavModel: ObservableObject {
                 imgFrameSeq += 1
                 let frameId = imgFrameSeq
                 let zoom = watchSettings.zoom
-                let isLight = watchSettings.theme == .light
+                let style = watchSettings.hdMapStyle
+                let showPOI = watchSettings.hdShowPOI
+                let showBuildings = watchSettings.hdShowBuildings
                 let coords = route?.coordinates ?? []
                 let guide: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)?
                 if offState == 1, let target = snappedCoord {
@@ -635,7 +637,9 @@ final class NavModel: ObservableObject {
                         center: center,
                         headingDeg: hdgDeg,
                         zoom: zoom,
-                        isLight: isLight,
+                        style: style,
+                        showPOI: showPOI,
+                        showBuildings: showBuildings,
                         routeCoords: coords,
                         offRouteGuide: guide
                     ), !Task.isCancelled else { return }

@@ -418,6 +418,47 @@ private struct GameMode25DSection: View {
                 .labelsHidden()
                 .pickerStyle(.segmented)
                 .onChange(of: settings.watchViewMode) { _ in nav.syncWatchSettingsNow() }
+
+                if settings.hdImageMode {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L("Loại bản đồ HD", "HD Map Style"))
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.top, 4)
+
+                        let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+                        LazyVGrid(columns: cols, spacing: 10) {
+                            ForEach(WatchSettings.HDMapStyle.allCases) { style in
+                                HDMapStyleTile(style: style, selected: settings.hdMapStyle == style) {
+                                    settings.hdMapStyle = style
+                                    nav.syncWatchSettingsNow()
+                                }
+                            }
+                        }
+
+                        Text(L("Chi tiết bản đồ", "Map Details"))
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.top, 4)
+
+                        HStack(spacing: 10) {
+                            HDDetailChip(
+                                title: L("Địa điểm", "POIs"),
+                                symbol: "mappin.and.ellipse",
+                                active: settings.hdShowPOI
+                            ) {
+                                settings.hdShowPOI.toggle()
+                                nav.syncWatchSettingsNow()
+                            }
+                            HDDetailChip(
+                                title: L("Tòa nhà", "Buildings"),
+                                symbol: "building.2.fill",
+                                active: settings.hdShowBuildings
+                            ) {
+                                settings.hdShowBuildings.toggle()
+                                nav.syncWatchSettingsNow()
+                            }
+                        }
+                    }
+                }
             }
             .padding(.vertical, 2)
         } header: {
@@ -431,10 +472,116 @@ private struct GameMode25DSection: View {
         case .vector2D:
             return L("Vẽ đường vector trực tiếp trên đồng hồ", "Live vector roads drawn on the watch")
         case .cockpit25D:
-            return L("Đường cong phối cảnh 2.5D mượt mà & tiết kiệm pin AMOLED", "Smooth curved 2.5D view & AMOLED battery savings")
+            return L("Đường cong phối cảnh 2.5D mượt mà & tiết kiệm pin AMOLED (Mặc định)", "Smooth curved 2.5D view & AMOLED battery savings (Default)")
         case .hdImage2D:
-            return L("iPhone dựng bản đồ HD (có tên đường, khử răng cưa) gửi ảnh siêu nhẹ — cực mượt cho GT 5 Pro & Fit 4", "iPhone renders HD map images with crisp labels — ultra-smooth on GT 5 Pro & Fit 4")
+            return L("iPhone dựng ảnh bản đồ HD gửi sang đồng hồ — chọn \"Tối đơn giản\" để nhẹ & nhanh nhất", "iPhone streams HD map images — choose \"Simple Dark\" for fastest updates")
         }
+    }
+}
+
+private struct HDMapStyleTile: View {
+    let style: WatchSettings.HDMapStyle
+    let selected: Bool
+    let action: () -> Void
+
+    private var bg: Color {
+        switch style {
+        case .darkSimple: return Color(red: 0.05, green: 0.06, blue: 0.08)
+        case .darkModern: return Color(red: 0.09, green: 0.14, blue: 0.22)
+        case .lightModern: return Color(red: 0.88, green: 0.94, blue: 0.97)
+        case .lightSimple: return Color(red: 0.94, green: 0.92, blue: 0.89)
+        case .satellite: return Color(red: 0.18, green: 0.25, blue: 0.17)
+        }
+    }
+
+    private var road: Color {
+        switch style {
+        case .darkSimple: return Color.white.opacity(0.24)
+        case .darkModern: return Color(red: 0.28, green: 0.42, blue: 0.58)
+        case .lightModern: return Color.white
+        case .lightSimple: return Color.white
+        case .satellite: return Color(red: 0.72, green: 0.76, blue: 0.68).opacity(0.65)
+        }
+    }
+
+    private var block: Color {
+        switch style {
+        case .darkSimple: return Color.white.opacity(0.06)
+        case .darkModern: return Color(red: 0.14, green: 0.21, blue: 0.32)
+        case .lightModern: return Color(red: 0.76, green: 0.88, blue: 0.94)
+        case .lightSimple: return Color(red: 0.87, green: 0.84, blue: 0.80)
+        case .satellite: return Color(red: 0.26, green: 0.35, blue: 0.23)
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(bg)
+                    // Simple stylized mini-map preview
+                    VStack(spacing: 6) {
+                        HStack(spacing: 6) {
+                            RoundedRectangle(cornerRadius: 3).fill(block)
+                            RoundedRectangle(cornerRadius: 3).fill(block)
+                        }
+                        HStack(spacing: 6) {
+                            RoundedRectangle(cornerRadius: 3).fill(block)
+                            RoundedRectangle(cornerRadius: 3).fill(block)
+                        }
+                    }
+                    .padding(6)
+                    Rectangle().fill(road).frame(height: 3)
+                    Rectangle().fill(road).frame(width: 3)
+                    // Teal route accent
+                    Rectangle()
+                        .fill(Theme.teal)
+                        .frame(width: 3, height: 22)
+                        .offset(y: -8)
+                }
+                .frame(height: 52)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(selected ? Theme.teal : Color.secondary.opacity(0.25), lineWidth: selected ? 2.5 : 1)
+                )
+
+                Text(style.label)
+                    .font(.caption2.weight(selected ? .semibold : .regular))
+                    .foregroundStyle(selected ? Theme.teal : .primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct HDDetailChip: View {
+    let title: String
+    let symbol: String
+    let active: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.caption.weight(.semibold))
+                Text(title)
+                    .font(.caption.weight(.medium))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .background(active ? Theme.teal.opacity(0.15) : Color.secondary.opacity(0.10))
+            .foregroundStyle(active ? Theme.teal : .secondary)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(active ? Theme.teal : Color.clear, lineWidth: 1.5)
+            )
+        }
+        .buttonStyle(.plain)
     }
 }
 
