@@ -174,6 +174,7 @@ private func bridgeCall<T>(timeout: Double, fallback: T, _ start: (@escaping (T)
 final class HuaweiWatchLink: ObservableObject, WatchLink {
     @Published private(set) var statusText = L("Chưa kết nối đồng hồ", "Watch not connected")
     @Published private(set) var watchName: String?
+    @Published private(set) var availableWatches: [String] = []
     @Published private(set) var isAuthorized: Bool
     @Published private(set) var isBusy = false
     /// True once the GoVia watch app answered a ping or sent us a message.
@@ -249,6 +250,9 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
 
     init() {
         isAuthorized = UserDefaults.standard.bool(forKey: Self.authKey)
+        if let saved = UserDefaults.standard.string(forKey: "govia.preferredWatchName"), !saved.isEmpty {
+            GoViaWearBridge.setPreferredWatchName(saved)
+        }
     }
 
     var canUse: Bool { GoViaWearBridge.isSDKAvailable() && config.missing.isEmpty }
@@ -513,10 +517,20 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         }
     }
 
+    func selectWatch(_ name: String) {
+        UserDefaults.standard.set(name, forKey: "govia.preferredWatchName")
+        GoViaWearBridge.setPreferredWatchName(name)
+        watchName = name
+        appReachable = false
+        Task { await connect() }
+    }
+
     private func findWatch() async -> (String?, Int) {
-        await bridgeCall(timeout: 10, fallback: (nil, WatchStatus.timeout)) { done in
+        let res = await bridgeCall(timeout: 10, fallback: (nil, WatchStatus.timeout)) { done in
             GoViaWearBridge.findWatch(completion: { name, code in done((name, code)) })
         }
+        availableWatches = GoViaWearBridge.availableWatchNames()
+        return res
     }
 
     private func connectWatchLink() async {

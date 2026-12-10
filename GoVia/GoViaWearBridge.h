@@ -26,8 +26,14 @@ NS_ASSUME_NONNULL_BEGIN
 /// Forward URLs opened with the callback scheme. Returns YES if the SDK was given the URL.
 + (BOOL)handleOpenURL:(NSURL *)url NS_SWIFT_NAME(handleOpenURL(_:));
 
-/// Finds the paired watch (connected one first) and remembers it for later calls.
+/// Finds the paired watch (preferred connected one first, then first connected) and remembers it for later calls.
 + (void)findWatch:(void (^)(NSString * _Nullable name, NSInteger code))completion NS_SWIFT_NAME(findWatch(completion:));
+
+/// Remembers the user's preferred watch name when multiple Huawei watches are connected at once.
++ (void)setPreferredWatchName:(NSString * _Nullable)name NS_SWIFT_NAME(setPreferredWatchName(_:));
+
+/// Names of all currently connected (or paired) watches returned by the last `findWatch` call.
++ (NSArray<NSString *> *)availableWatchNames NS_SWIFT_NAME(availableWatchNames());
 
 /// Asks the SDK to connect the remembered watch (the Huawei sample calls this before ping/send).
 /// `info` names the SDK method used and the watch's connect state, for the on-screen log.

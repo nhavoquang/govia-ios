@@ -133,14 +133,59 @@ static WESIdentityInfo *FNIdentity(NSString *pkg, NSString *fp) {
 #endif
 }
 
+static NSArray<WESDevice *> *gDevices = nil;
+static NSString *gPreferredName = nil;
+
++ (void)setPreferredWatchName:(NSString *)name {
+    gPreferredName = name;
+#if GOVIA_HAS_WEAR_ENGINE
+    if (name != nil && gDevices != nil) {
+        for (WESDevice *device in gDevices) {
+            if ([device.deviceName isEqualToString:name]) {
+                gWatch = device;
+                break;
+            }
+        }
+    }
+#endif
+}
+
++ (NSArray<NSString *> *)availableWatchNames {
+#if GOVIA_HAS_WEAR_ENGINE
+    if (gDevices == nil || gDevices.count == 0) { return @[]; }
+    NSMutableArray<NSString *> *connected = [NSMutableArray array];
+    NSMutableArray<NSString *> *all = [NSMutableArray array];
+    for (WESDevice *device in gDevices) {
+        NSString *n = device.deviceName;
+        if (n.length == 0) { continue; }
+        if (![all containsObject:n]) { [all addObject:n]; }
+        if ([device isConnected] && ![connected containsObject:n]) { [connected addObject:n]; }
+    }
+    return connected.count > 0 ? connected : all;
+#else
+    return @[];
+#endif
+}
+
 + (void)findWatch:(void (^)(NSString * _Nullable, NSInteger))completion {
 #if GOVIA_HAS_WEAR_ENGINE
     [[HiWear getDeviceClient] getCommonDevices:^(WearEngineServerErrorCode status, NSArray<WESDevice *> *deviceArr) {
+        gDevices = deviceArr;
         WESDevice *pick = nil;
-        for (WESDevice *device in deviceArr) {
-            if ([device isConnected]) {
-                pick = device;
-                break;
+        if (gPreferredName.length > 0) {
+            for (WESDevice *device in deviceArr) {
+                if ([device isConnected] && [device.deviceName isEqualToString:gPreferredName]) {
+                    pick = device;
+                    break;
+                }
+            }
+        }
+        if (pick == nil) {
+            for (WESDevice *device in deviceArr) {
+                if ([device isConnected]) {
+                    pick = device;
+                    break;
+                }
             }
         }
         if (pick == nil) {

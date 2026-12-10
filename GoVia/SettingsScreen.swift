@@ -156,6 +156,28 @@ struct SettingsScreen: View {
                 }
             }
             .padding(.vertical, 6)
+            if link.availableWatches.count > 1 {
+                ForEach(link.availableWatches, id: \.self) { name in
+                    Button {
+                        link.selectWatch(name)
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "applewatch")
+                                .font(.subheadline)
+                                .foregroundStyle(name == link.watchName ? Brand.teal : .secondary)
+                            Text(name)
+                                .font(.subheadline)
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            if name == link.watchName {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .foregroundStyle(Brand.teal)
+                            }
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
         }
     }
 
