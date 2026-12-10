@@ -72,6 +72,35 @@ struct WatchScreen: View {
                 .buttonStyle(PrimaryButtonStyle())
                 .disabled(link.isBusy)
 
+                if link.availableWatches.count > 1 {
+                    VStack(spacing: 8) {
+                        ForEach(link.availableWatches, id: \.self) { name in
+                            Button {
+                                link.selectWatch(name)
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "applewatch")
+                                        .font(.subheadline)
+                                        .foregroundStyle(name == link.watchName ? Color.accentColor : .secondary)
+                                    Text(name)
+                                        .font(.subheadline.weight(name == link.watchName ? .semibold : .regular))
+                                        .foregroundStyle(.primary)
+                                    Spacer()
+                                    if name == link.watchName {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .foregroundStyle(Color.accentColor)
+                                    }
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 10)
+                                .background(Color.primary.opacity(name == link.watchName ? 0.10 : 0.04), in: RoundedRectangle(cornerRadius: 12))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+
                 if link.watchName == nil || !link.isAuthorized {
                     HStack(alignment: .top, spacing: 8) {
                         Image(systemName: "info.circle.fill")

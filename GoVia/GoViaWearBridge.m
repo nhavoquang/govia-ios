@@ -154,14 +154,20 @@ static NSString *gPreferredName = nil;
 #if GOVIA_HAS_WEAR_ENGINE
     if (gDevices == nil || gDevices.count == 0) { return @[]; }
     NSMutableArray<NSString *> *connected = [NSMutableArray array];
-    NSMutableArray<NSString *> *all = [NSMutableArray array];
+    NSMutableArray<NSString *> *others = [NSMutableArray array];
     for (WESDevice *device in gDevices) {
         NSString *n = device.deviceName;
         if (n.length == 0) { continue; }
-        if (![all containsObject:n]) { [all addObject:n]; }
-        if ([device isConnected] && ![connected containsObject:n]) { [connected addObject:n]; }
+        if ([device isConnected]) {
+            if (![connected containsObject:n]) { [connected addObject:n]; }
+        } else {
+            if (![others containsObject:n]) { [others addObject:n]; }
+        }
     }
-    return connected.count > 0 ? connected : all;
+    for (NSString *n in others) {
+        if (![connected containsObject:n]) { [connected addObject:n]; }
+    }
+    return connected;
 #else
     return @[];
 #endif
@@ -174,7 +180,7 @@ static NSString *gPreferredName = nil;
         WESDevice *pick = nil;
         if (gPreferredName.length > 0) {
             for (WESDevice *device in deviceArr) {
-                if ([device isConnected] && [device.deviceName isEqualToString:gPreferredName]) {
+                if ([device.deviceName isEqualToString:gPreferredName]) {
                     pick = device;
                     break;
                 }
