@@ -646,7 +646,14 @@ final class NavModel: ObservableObject {
                         routeCoords: coords,
                         offRouteGuide: guide,
                         round: isRound
-                    ), !Task.isCancelled else { return }
+                    ) else {
+                        if let self, !Task.isCancelled {
+                            let why = WatchMapSnapshotter.lastFailure.replacingOccurrences(of: "\"", with: "")
+                            await self.watchLink.sendImageFrame(["{\"t\":\"dbg\",\"m\":\"RND \(why)\"}"])
+                        }
+                        return
+                    }
+                    guard !Task.isCancelled else { return }
                     guard let self, self.activeWatchRouteId != nil, self.watchSettings.hdImageMode else { return }
                     await self.watchLink.sendImageFrame(frame.chunks)
                 }

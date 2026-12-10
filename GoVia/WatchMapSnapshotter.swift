@@ -28,6 +28,8 @@ enum WatchMapSnapshotter {
     /// 2 bits per channel; index = r*16 + g*4 + b. The watch decodes with the same levels.
     private static let levels: [Int] = [8, 80, 152, 240]
     private static let maxChunks = 250
+    /// Why the last `renderFrame` returned nil (sent to the watch status line for diagnosis).
+    static var lastFailure = ""
     /// The rider sits 8 % of the screen height below the screen centre.
     private static let lookAheadFrac = 0.08
 
@@ -74,7 +76,8 @@ enum WatchMapSnapshotter {
         } else {
             base = await mapLibreBase(center: aheadCenter, heading: headingDeg, mpp: mpp, size: size, style: style)
         }
-        guard let base, !Task.isCancelled else { return nil }
+        guard let base else { lastFailure = "snap nil"; return nil }
+        guard !Task.isCancelled else { lastFailure = "cancel"; return nil }
 
         let fmt = UIGraphicsImageRendererFormat()
         fmt.scale = 1.0
@@ -193,7 +196,7 @@ enum WatchMapSnapshotter {
             px += run
         }
         flush()
-        guard chunks.count > 0, chunks.count <= maxChunks else { return nil }
+        guard chunks.count > 0, chunks.count <= maxChunks else { lastFailure = "chunks \(chunks.count)"; return nil }
         let n = chunks.count
         chunks = chunks.map { $0.replacingOccurrences(of: "@@N@@", with: String(n)) }
         return Frame(id: id, chunks: chunks, byteCount: chunks.reduce(0) { $0 + $1.utf8.count })
@@ -205,21 +208,32 @@ enum WatchMapSnapshotter {
     @MainActor
     private static func mapLibreBase(center: CLLocationCoordinate2D, heading: Double, mpp: Double,
                                      size: CGSize, style: WatchSettings.HDMapStyle) async -> Base? {
-        guard let styleURL = await styleURL(for: style) else { return nil }
+        guard let styleURL = await styleURL(for: style) else { lastFailure = "style nil"; return nil }
         let zoom = log2(78_271.517 * cos(center.latitude * .pi / 180) / mpp)
         let cam = MLNMapCamera(lookingAtCenter: center, altitude: 1000, pitch: 0, heading: heading)
         let opts = MLNMapSnapshotOptions(styleURL: styleURL, camera: cam, size: size)
         opts.zoomLevel = zoom
         opts.scale = 1
         let snapper = MLNMapSnapshotter(options: opts)
+        final class Once { var done = false }
+        let once = Once()
         return await withCheckedContinuation { (cont: CheckedContinuation<Base?, Never>) in
             snapper.start { snapshot, _ in
                 _ = snapper // keep the snapshotter alive until it finishes
+                guard !once.done else { return }
+                once.done = true
                 if let snapshot {
                     cont.resume(returning: Base(image: snapshot.image, point: { snapshot.point(for: $0) }))
                 } else {
                     cont.resume(returning: nil)
                 }
+            }
+            // A snapshot that never calls back would block every later frame: give up after 12 s.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
+                guard !once.done else { return }
+                once.done = true
+                Self.lastFailure = "timeout"
+                cont.resume(returning: nil)
             }
         }
     }
