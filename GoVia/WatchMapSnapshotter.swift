@@ -165,30 +165,58 @@ enum WatchMapSnapshotter {
             }
         }
 
-        // Compress JPEG cleanly under ~8.5 KB so BLE transfer stays fast (< 0.6s).
-        var jpeg = composed.jpegData(compressionQuality: 0.44)
-        if let d = jpeg, d.count > 8500 {
-            jpeg = composed.jpegData(compressionQuality: 0.32)
-        }
-        if let d = jpeg, d.count > 10500 {
-            jpeg = composed.jpegData(compressionQuality: 0.24)
-        }
-        guard let data = jpeg, !data.isEmpty, data.count <= 14_000 else { return nil }
 
-        let b64 = data.base64EncodedString()
-        let total = (b64.count + maxB64ChunkChars - 1) / maxB64ChunkChars
-        guard total > 0 && total <= 28 else { return nil }
+        // Native Huawei LiteOS `.bin` frame: 240x240 BGRA, streamed as RLE of a fixed 64-colour palette
+        // (4 levels per channel: index = r4*16 + g4*4 + b4, level*85). Messages carry the start pixel `o`.
+        guard let cgImage = composed.cgImage else { return nil }
+        let w = 240, h = 240
+        let rgba = UnsafeMutablePointer<UInt8>.allocate(capacity: w * h * 4)
+        rgba.initialize(repeating: 0, count: w * h * 4)
+        defer { rgba.deallocate() }
+        let space = CGColorSpaceCreateDeviceRGB()
+        guard let bctx = CGContext(data: rgba, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                   space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        bctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
 
+        @inline(__always) func q(_ v: UInt8) -> Int { min(3, (Int(v) + 42) / 85) }
         var chunks: [String] = []
-        chunks.reserveCapacity(total)
-        var start = b64.startIndex
-        for idx in 0..<total {
-            let end = b64.index(start, offsetBy: maxB64ChunkChars, limitedBy: b64.endIndex) ?? b64.endIndex
-            let slice = b64[start..<end]
-            chunks.append("{\"t\":\"img\",\"id\":\(id),\"i\":\(idx),\"n\":\(total),\"d\":\"\(slice)\"}")
-            start = end
+        var cur: [UInt8] = []
+        var curStart = 0
+        var curPx = 0
+        func flush() {
+            guard !cur.isEmpty else { return }
+            let b64 = Data(cur).base64EncodedString()
+            chunks.append("{\"t\":\"img\",\"id\":\(id),\"i\":\(chunks.count),\"n\":@@N@@,\"o\":\(curStart),\"d\":\"\(b64)\"}")
+            curStart += curPx
+            cur.removeAll(keepingCapacity: true)
+            curPx = 0
         }
-        return Frame(id: id, chunks: chunks, byteCount: data.count)
+        var px = 0
+        let total = w * h
+        while px < total {
+            let o = px * 4
+            let idx = q(rgba[o]) * 16 + q(rgba[o + 1]) * 4 + q(rgba[o + 2])
+            var run = 1
+            while px + run < total, run < 255 {
+                let o2 = (px + run) * 4
+                if q(rgba[o2]) * 16 + q(rgba[o2 + 1]) * 4 + q(rgba[o2 + 2]) != idx { break }
+                run += 1
+            }
+            var left = run
+            while left > 0 {
+                let take = min(left, 1200 - curPx)
+                cur.append(UInt8(take)); cur.append(UInt8(idx))
+                curPx += take
+                left -= take
+                if curPx >= 1200 || cur.count >= 440 { flush() }
+            }
+            px += run
+        }
+        flush()
+        guard chunks.count > 0, chunks.count <= 120 else { return nil }
+        let n = chunks.count
+        chunks = chunks.map { $0.replacingOccurrences(of: "@@N@@", with: String(n)) }
+        return Frame(id: id, chunks: chunks, byteCount: chunks.reduce(0) { $0 + $1.utf8.count })
     }
 
     private static func offsetCoordinate(_ coord: CLLocationCoordinate2D, meters: Double, bearingDeg: Double) -> CLLocationCoordinate2D {
