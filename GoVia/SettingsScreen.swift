@@ -439,6 +439,16 @@ private struct GameMode25DSection: View {
                             .font(.subheadline.weight(.semibold))
                             .padding(.top, 4)
 
+                        Text(L("Chế độ thử gửi ảnh (tạm thời)", "Image send test mode (temporary)"))
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.top, 4)
+                        Picker("", selection: $settings.hdTestMode) {
+                            ForEach(0..<WatchMapSnapshotter.testModes.count, id: \.self) { i in
+                                Text(WatchMapSnapshotter.testModes[i].label).tag(i)
+                            }
+                        }
+                        .pickerStyle(.menu)
+
                         HStack(spacing: 10) {
                             HDDetailChip(
                                 title: L("Địa điểm", "POIs"),

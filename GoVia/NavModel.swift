@@ -651,6 +651,7 @@ final class NavModel: ObservableObject {
                 let showPOI = watchSettings.hdShowPOI
                 let showBuildings = watchSettings.hdShowBuildings
                 let isRound = watchSettings.faceShape == .round
+                let testMode = watchSettings.hdTestMode
                 let coords = routeAhead(route?.coordinates ?? [], from: center)
                 let guide: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)?
                 if offState == 1, let target = snappedCoord {
@@ -664,6 +665,7 @@ final class NavModel: ObservableObject {
                 lastImgOffState = offState
                 imgRenderTask = Task { [weak self] in
                     defer { self?.imgRenderTask = nil }
+                    let renderStart = Date()
                     guard let frame = await WatchMapSnapshotter.renderFrame(
                         id: frameId,
                         center: center,
@@ -674,16 +676,22 @@ final class NavModel: ObservableObject {
                         showBuildings: showBuildings,
                         routeCoords: coords,
                         offRouteGuide: guide,
-                        round: isRound
+                        round: isRound,
+                        mode: testMode
                     ) else {
                         if let self, !Task.isCancelled {
                             let why = WatchMapSnapshotter.lastFailure.replacingOccurrences(of: "\"", with: "")
+                            self.watchLink.diag("img F\(frameId) FAILED (\(why)) after \(Int(Date().timeIntervalSince(renderStart) * 1000))ms")
                             await self.watchLink.sendImageFrame(["{\"t\":\"dbg\",\"m\":\"RND \(why)\"}"])
                         }
                         return
                     }
                     guard !Task.isCancelled else { return }
                     guard let self, self.activeWatchRouteId != nil, self.watchSettings.hdImageMode else { return }
+                    let tm = WatchMapSnapshotter.testMode(testMode)
+                    self.watchLink.diag("img F\(frameId) mode \(testMode) \(frame.chunks.count) chunks \(frame.byteCount) B render \(Int(Date().timeIntervalSince(renderStart) * 1000))ms")
+                    self.watchLink.imgPacingNs = UInt64(tm.pacingMs) * 1_000_000
+                    self.watchLink.imgModeTag = "M\(testMode)"
                     await self.watchLink.sendImageFrame(frame.chunks)
                 }
             }

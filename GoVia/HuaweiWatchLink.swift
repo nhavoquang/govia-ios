@@ -195,6 +195,9 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     private var imgSentCount = 0
     private var imgTotalCount = 0
     private var imgStartedAt = Date()
+    /// Pause between image messages, and a tag shown with the stats on the watch (set by the test mode).
+    var imgPacingNs: UInt64 = 25_000_000
+    var imgModeTag = "M0"
     private func dbgMessage(_ text: String) -> String { "{\"t\":\"dbg\",\"m\":\"\(text)\"}" }
     var hasPendingImageChunks: Bool { !queuedImgChunks.isEmpty }
     func clearPendingImageChunks() { queuedImgChunks.removeAll() }
@@ -481,7 +484,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                 if code != 0 && code != 207 {
                     queuedImgChunks.removeAll()
                     // Try to tell the watch where the frame stopped (kept for the next drain).
-                    if !isDbg { queuedImgChunks = [dbgMessage("TX FAIL c\(code) \(imgSentCount)/\(imgTotalCount)")] }
+                    if !isDbg { queuedImgChunks = [dbgMessage("\(imgModeTag) TXFAIL c\(code) \(imgSentCount)/\(imgTotalCount)")] }
                     diag("img send failed code \(code) after \(imgSentCount)/\(imgTotalCount)")
                     ok = false
                     break
@@ -489,11 +492,11 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                 if !isDbg { imgSentCount += 1 }
                 if queuedImgChunks.isEmpty && !isDbg {
                     let ms = Int(Date().timeIntervalSince(imgStartedAt) * 1000)
-                    queuedImgChunks = [dbgMessage("TX\(imgSentCount) \(ms)ms")]
+                    queuedImgChunks = [dbgMessage("\(imgModeTag) TX\(imgSentCount) \(ms)ms")]
                 }
                 // Brief 25 ms pacing between BLE image chunks so LiteOS-M parses & GCs cleanly.
                 if !queuedImgChunks.isEmpty {
-                    try? await Task.sleep(nanoseconds: 25_000_000)
+                    if imgPacingNs > 0 { try? await Task.sleep(nanoseconds: imgPacingNs) }
                 }
             } else {
                 break

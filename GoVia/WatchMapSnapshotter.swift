@@ -20,10 +20,29 @@ enum WatchMapSnapshotter {
     static let margin = 14
 
     static func screenSize(round: Bool) -> (w: Int, h: Int) { round ? (466, 466) : (408, 480) }
-    static func imageSize(round: Bool) -> (w: Int, h: Int) {
+    static func imageSize(round: Bool, scale sc: Int = scale) -> (w: Int, h: Int) {
         let s = screenSize(round: round)
-        return (s.w / scale + 2 * margin, s.h / scale + 2 * margin)
+        return (s.w / sc + 2 * margin, s.h / sc + 2 * margin)
     }
+
+    /// One signed watch build can try several ways of sending the picture: the phone picks the mode (Settings > HD test mode).
+    struct TestMode {
+        let label: String
+        let scale: Int
+        /// 0 = 64-colour RLE (`.bin`), 1 = PNG, 2 = JPEG (the watch writes the file and shows it).
+        let format: Int
+        /// RLE bytes (or file bytes) per message.
+        let payloadBytes: Int
+        let pacingMs: Int
+    }
+    static let testModes: [TestMode] = [
+        TestMode(label: "0 · RLE 64 màu, mảnh nhỏ, nghỉ 25ms (hiện tại)", scale: 2, format: 0, payloadBytes: 420, pacingMs: 25),
+        TestMode(label: "1 · RLE 64 màu, mảnh lớn, không nghỉ", scale: 2, format: 0, payloadBytes: 560, pacingMs: 0),
+        TestMode(label: "2 · PNG (màu giảm)", scale: 2, format: 1, payloadBytes: 560, pacingMs: 0),
+        TestMode(label: "3 · JPEG 50%", scale: 2, format: 2, payloadBytes: 560, pacingMs: 0),
+        TestMode(label: "4 · RLE, ảnh nhỏ hơn (phóng 3x), mảnh lớn", scale: 3, format: 0, payloadBytes: 560, pacingMs: 0),
+    ]
+    static func testMode(_ i: Int) -> TestMode { testModes[min(max(i, 0), testModes.count - 1)] }
 
     /// 2 bits per channel; index = r*16 + g*4 + b. The watch decodes with the same levels.
     private static let levels: [Int] = [8, 80, 152, 240]
@@ -60,12 +79,14 @@ enum WatchMapSnapshotter {
         showBuildings: Bool,
         routeCoords: [CLLocationCoordinate2D],
         offRouteGuide: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)? = nil,
-        round: Bool = false
+        round: Bool = false,
+        mode: Int = 0
     ) async -> Frame? {
         let isLight = style.isLight
-        let (w, h) = imageSize(round: round)
+        let tm = testMode(mode)
+        let (w, h) = imageSize(round: round, scale: tm.scale)
         let scr = screenSize(round: round)
-        let scrImgH = Double(scr.h / scale)
+        let scrImgH = Double(scr.h / tm.scale)
         let mpp = visibleHeightM(zoom) / scrImgH
         let aheadCenter = offsetCoordinate(center, meters: lookAheadFrac * scrImgH * mpp, bearingDeg: headingDeg)
         let size = CGSize(width: w, height: h)
@@ -166,7 +187,37 @@ enum WatchMapSnapshotter {
 
         let meta = String(format: ",\"c\":[%.5f,%.5f],\"h\":%d,\"q\":%d,\"w\":%d,\"x\":%d,\"k\":%d",
                           center.latitude, center.longitude, Int(headingDeg.rounded()) % 360,
-                          Int((mpp * 100).rounded()), w, h, scale)
+                          Int((mpp * 100).rounded()), w, h, tm.scale)
+        if tm.format != 0 {
+            // PNG / JPEG: the watch writes the bytes to a file (`o` = byte offset) and its own decoder shows it.
+            let data: Data?
+            if tm.format == 1 {
+                // Redraw the picture with the reduced palette so the PNG is flat colour and small.
+                for i in 0..<total {
+                    let p = Int(pal[i]), o = i * 4
+                    rgba[o] = UInt8(levels[(p >> 4) & 3]); rgba[o + 1] = UInt8(levels[(p >> 2) & 3])
+                    rgba[o + 2] = UInt8(levels[p & 3]); rgba[o + 3] = 255
+                }
+                data = bctx.makeImage().flatMap { UIImage(cgImage: $0).pngData() }
+            } else {
+                data = composed.jpegData(compressionQuality: 0.5)
+            }
+            guard let data, !data.isEmpty else { lastFailure = "encode nil"; return nil }
+            var fchunks: [String] = []
+            var off = 0
+            while off < data.count {
+                let end = min(off + tm.payloadBytes, data.count)
+                let b64 = data.subdata(in: off..<end).base64EncodedString()
+                let extra = fchunks.isEmpty ? meta : ""
+                fchunks.append("{\"t\":\"img\",\"id\":\(id),\"i\":\(fchunks.count),\"n\":@@N@@,\"o\":\(off),\"f\":\(tm.format)\(extra),\"d\":\"\(b64)\"}")
+                off = end
+            }
+            guard fchunks.count > 0, fchunks.count <= maxChunks else { lastFailure = "chunks \(fchunks.count)"; return nil }
+            let fn = fchunks.count
+            fchunks = fchunks.map { $0.replacingOccurrences(of: "@@N@@", with: String(fn)) }
+            return Frame(id: id, chunks: fchunks, byteCount: data.count)
+        }
+        let pxCap = tm.payloadBytes > 420 ? 2000 : 1200
         var chunks: [String] = []
         var cur: [UInt8] = []
         var curStart = 0
@@ -187,11 +238,11 @@ enum WatchMapSnapshotter {
             while px + run < total, run < 255, pal[px + run] == idx { run += 1 }
             var left = run
             while left > 0 {
-                let take = min(left, 1200 - curPx)
+                let take = min(left, pxCap - curPx)
                 cur.append(UInt8(take)); cur.append(idx)
                 curPx += take
                 left -= take
-                if curPx >= 1200 || cur.count >= 420 { flush() }
+                if curPx >= pxCap || cur.count >= tm.payloadBytes { flush() }
             }
             px += run
         }

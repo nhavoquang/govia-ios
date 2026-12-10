@@ -117,6 +117,8 @@ final class WatchSettings: ObservableObject {
     @Published var hdMapStyle: HDMapStyle { didSet { save() } }
     @Published var hdShowPOI: Bool { didSet { save() } }
     @Published var hdShowBuildings: Bool { didSet { save() } }
+    /// Temporary: how the HD picture is sent (see `WatchMapSnapshotter.testModes`).
+    @Published var hdTestMode: Int { didSet { save() } }
     var gameMode25D: Bool { watchViewMode == .cockpit25D }
     var hdImageMode: Bool { watchViewMode == .hdImage2D }
     /// Wrist Angle Offset in degrees [-90, +90] for comfortable riding angle.
@@ -169,6 +171,7 @@ final class WatchSettings: ObservableObject {
         hdMapStyle = HDMapStyle(rawValue: defaults.string(forKey: "watch.hdStyle") ?? "") ?? .darkSimple
         hdShowPOI = defaults.object(forKey: "watch.hdPoi") as? Bool ?? false
         hdShowBuildings = defaults.object(forKey: "watch.hdBld") as? Bool ?? false
+        hdTestMode = defaults.integer(forKey: "watch.hdTest")
         wristOffsetDeg = max(-90, min(90, defaults.integer(forKey: "watch.wo")))
         needsSync = defaults.bool(forKey: "watch.needsSync")
     }
@@ -202,6 +205,7 @@ final class WatchSettings: ObservableObject {
         defaults.set(hdMapStyle.rawValue, forKey: "watch.hdStyle")
         defaults.set(hdShowPOI, forKey: "watch.hdPoi")
         defaults.set(hdShowBuildings, forKey: "watch.hdBld")
+        defaults.set(hdTestMode, forKey: "watch.hdTest")
         defaults.set(wristOffsetDeg, forKey: "watch.wo")
         needsSync = true
         defaults.set(true, forKey: "watch.needsSync")
