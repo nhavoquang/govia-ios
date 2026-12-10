@@ -190,6 +190,9 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     private var queuedCfg: String?
     private var queuedPos: String?
     private var queuedVp: String?
+    private var queuedImgChunks: [String] = []
+    var hasPendingImageChunks: Bool { !queuedImgChunks.isEmpty }
+    func clearPendingImageChunks() { queuedImgChunks.removeAll() }
     private static let authKey = "wearEngine.authorized.v1"
     private static let fingerprintKey = "wearEngine.fingerprintVariant.v1"
     private static let authVariantKey = "wearEngine.authVariant.v3"
@@ -422,7 +425,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     }
 
     /// Sends lightweight live navigation packets (`cfg`, `pos`, `vp`) without pinging or blocking route transfers.
-    /// `cfg` has highest priority (never overwritten by `pos`), followed by `pos`, then `vp`.
+    /// `cfg` has highest priority (never overwritten by `pos`), followed by `pos`, `vp`, then HD image chunks.
     @discardableResult
     func sendLive(_ messages: [String]) async -> Bool {
         for msg in messages {
@@ -434,8 +437,19 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                 queuedPos = msg
             }
         }
+        return await drainLiveQueue()
+    }
+
+    /// Replaces any older unsent HD map image frame with `chunks` and drains them at lowest priority
+    /// so `cfg` and `pos` packets always preempt image chunks immediately.
+    func sendImageFrame(_ chunks: [String]) async {
+        queuedImgChunks = chunks
+        _ = await drainLiveQueue()
+    }
+
+    private func drainLiveQueue() async -> Bool {
         guard canUse, isAuthorized, watchName != nil, !isBusy else { return false }
-        if liveBusy { return true } // Active drain loop will pick up queuedCfg / queuedPos / queuedVp next.
+        if liveBusy { return true } // Active drain loop will pick up newly queued packets next.
         liveBusy = true
         defer { liveBusy = false }
         var ok = true
@@ -452,6 +466,18 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                 queuedVp = nil
                 let code = await sendOne(vp)
                 if code != 0 && code != 207 { ok = false; break }
+            } else if !queuedImgChunks.isEmpty {
+                let chunk = queuedImgChunks.removeFirst()
+                let code = await sendOne(chunk)
+                if code != 0 && code != 207 {
+                    queuedImgChunks.removeAll()
+                    ok = false
+                    break
+                }
+                // Brief 25 ms pacing between BLE image chunks so LiteOS-M parses & GCs cleanly.
+                if !queuedImgChunks.isEmpty {
+                    try? await Task.sleep(nanoseconds: 25_000_000)
+                }
             } else {
                 break
             }

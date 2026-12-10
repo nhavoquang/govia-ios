@@ -111,6 +111,11 @@ final class NavModel: ObservableObject {
     private var activeWatchRouteId: Int?
     private var lastLivePosSentAt: Date = .distantPast
     private var lastViewportCenter: CLLocation?
+    private var imgFrameSeq: Int = 0
+    private var lastImgSentAt: Date = .distantPast
+    private var lastImgCoord: CLLocationCoordinate2D?
+    private var lastImgHeading: Double = -999
+    private var imgRenderTask: Task<Void, Never>?
     @Published private(set) var lastLiveLocation: CLLocation?
     private var liveBeaconTask: Task<Void, Never>?
     private var posSeq: Int = 0
@@ -308,6 +313,11 @@ final class NavModel: ObservableObject {
         watchNavigating = false
         activeWatchRouteId = nil
         lastViewportCenter = nil
+        imgRenderTask?.cancel()
+        imgRenderTask = nil
+        lastImgCoord = nil
+        lastImgSentAt = .distantPast
+        watchLink.clearPendingImageChunks()
         liveBeaconTask?.cancel()
         liveBeaconTask = nil
         resetOffRouteState()
@@ -538,9 +548,9 @@ final class NavModel: ObservableObject {
         var packets: [String] = [posPacket]
 
         // Send `vp` independently (~150 m moved) centered on `snappedCoord` (never raw jittery GPS),
-        // or when `grey` overlay changes.
+        // or when `grey` overlay changes. Skipped in HD Map Image mode (iPhone streams JPEG frames instead).
         let greyChanged = currentGreyZ != sentGreyZ
-        if let origin = watchRoute?.origin {
+        if !watchSettings.hdImageMode, let origin = watchRoute?.origin {
             let needVp = !lastFeatures.roads.isEmpty &&
                 (force || lastViewportCenter == nil || location.distance(from: lastViewportCenter!) >= 150)
             if needVp {
@@ -568,6 +578,50 @@ final class NavModel: ObservableObject {
 
         Task {
             _ = await watchLink.sendLive(packets)
+        }
+
+        // In 2D HD Map Image mode (`g25 = 2`), render & stream a compact 240x240 JPEG map snapshot.
+        if watchSettings.hdImageMode, imgRenderTask == nil, !watchLink.hasPendingImageChunks {
+            let center = (offState == 0 ? snappedCoord : nil) ?? location.coordinate
+            let hdgDeg: Double
+            if speedKmh >= 7 && location.course >= 0 {
+                hdgDeg = location.course
+            } else if let lh = lockedHeading {
+                hdgDeg = Double(lh)
+            } else {
+                hdgDeg = 0
+            }
+            let elapsed = now.timeIntervalSince(lastImgSentAt)
+            let movedM: Double = lastImgCoord.map {
+                CLLocation(latitude: center.latitude, longitude: center.longitude)
+                    .distance(from: CLLocation(latitude: $0.latitude, longitude: $0.longitude))
+            } ?? 999
+            let turnDeg = lastImgHeading < -900 ? 999 : Self.angleDiffDeg(hdgDeg, lastImgHeading)
+            let shouldRender = force || lastImgCoord == nil ||
+                (elapsed >= 2.0 && (movedM >= 18 || turnDeg >= 14 || elapsed >= 4.5))
+            if shouldRender {
+                imgFrameSeq += 1
+                let frameId = imgFrameSeq
+                let zoom = watchSettings.zoom
+                let isLight = watchSettings.theme == .light
+                let coords = route?.coordinates ?? []
+                lastImgSentAt = now
+                lastImgCoord = center
+                lastImgHeading = hdgDeg
+                imgRenderTask = Task { [weak self] in
+                    defer { self?.imgRenderTask = nil }
+                    guard let frame = await WatchMapSnapshotter.renderFrame(
+                        id: frameId,
+                        center: center,
+                        headingDeg: hdgDeg,
+                        zoom: zoom,
+                        isLight: isLight,
+                        routeCoords: coords
+                    ), !Task.isCancelled else { return }
+                    guard let self, self.activeWatchRouteId != nil, self.watchSettings.hdImageMode else { return }
+                    await self.watchLink.sendImageFrame(frame.chunks)
+                }
+            }
         }
 
         if triggerRerouteNow {
@@ -1008,6 +1062,11 @@ final class NavModel: ObservableObject {
             }
             if activeWatchRouteId != nil, let loc = lastLiveLocation ?? keepAlive.lastLocation {
                 lastViewportCenter = nil
+                lastImgCoord = nil
+                lastImgSentAt = .distantPast
+                imgRenderTask?.cancel()
+                imgRenderTask = nil
+                watchLink.clearPendingImageChunks()
                 streamWatchLocation(loc, force: true)
             }
         }
@@ -1052,6 +1111,11 @@ final class NavModel: ObservableObject {
                     if report.routeDelivered {
                         activeWatchRouteId = routeId
                         lastViewportCenter = nil
+                        lastImgCoord = nil
+                        lastImgSentAt = .distantPast
+                        imgRenderTask?.cancel()
+                        imgRenderTask = nil
+                        watchLink.clearPendingImageChunks()
                         keepAlive.start(expectedSeconds: route?.duration ?? 3600)
                         startLiveBeacon()
                         // Give the watch 600 ms to finish saveRoute -> router.replace('nav') before firing live pos/vp.

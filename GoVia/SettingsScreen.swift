@@ -392,31 +392,49 @@ struct SettingsScreen: View {
     }
 }
 
-/// Standalone card for toggling the 2.5D Cockpit Mode on the watch.
+/// Standalone card for choosing the watch navigation view mode (2D Vector, 2D HD Image, or 2.5D Cockpit).
 private struct GameMode25DSection: View {
     @ObservedObject var settings: WatchSettings
     @ObservedObject var nav: NavModel
 
     var body: some View {
         Section {
-            Toggle(isOn: $settings.gameMode25D) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) {
-                    IconTile(symbol: "car.rear.road.lane", color: Theme.teal)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(L("Chế độ 2.5D trên đồng hồ", "2.5D Cockpit Mode"))
+                    IconTile(symbol: settings.hdImageMode ? "map.fill" : "car.rear.road.lane", color: Theme.teal)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("Chế độ bản đồ đồng hồ", "Watch Map Mode"))
                             .font(.body.weight(.semibold))
-                        Text(L("Đường cong phối cảnh mượt mà, tên đường đang đi & tiết kiệm pin AMOLED",
-                               "Smooth curved 2.5D road view, active street name & AMOLED battery savings"))
+                        Text(modeDescription)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
+                Picker(L("Chế độ bản đồ đồng hồ", "Watch Map Mode"), selection: $settings.watchViewMode) {
+                    ForEach(WatchSettings.WatchViewMode.allCases) { mode in
+                        Text(mode.label).tag(mode)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .onChange(of: settings.watchViewMode) { _ in nav.syncWatchSettingsNow() }
             }
-            .onChange(of: settings.gameMode25D) { _ in nav.syncWatchSettingsNow() }
+            .padding(.vertical, 2)
         } header: {
-            Text(L("Giao diện 2.5D", "2.5D View"))
+            Text(L("Giao diện dẫn đường", "Navigation View"))
         }
         .tint(Theme.teal)
+    }
+
+    private var modeDescription: String {
+        switch settings.watchViewMode {
+        case .vector2D:
+            return L("Vẽ đường vector trực tiếp trên đồng hồ", "Live vector roads drawn on the watch")
+        case .cockpit25D:
+            return L("Đường cong phối cảnh 2.5D mượt mà & tiết kiệm pin AMOLED", "Smooth curved 2.5D view & AMOLED battery savings")
+        case .hdImage2D:
+            return L("iPhone dựng bản đồ HD (có tên đường, khử răng cưa) gửi ảnh siêu nhẹ — cực mượt cho GT 5 Pro & Fit 4", "iPhone renders HD map images with crisp labels — ultra-smooth on GT 5 Pro & Fit 4")
+        }
     }
 }
 

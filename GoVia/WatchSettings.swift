@@ -42,6 +42,20 @@ final class WatchSettings: ObservableObject {
         }
     }
 
+    enum WatchViewMode: Int, CaseIterable, Identifiable {
+        case vector2D = 0
+        case cockpit25D = 1
+        case hdImage2D = 2
+        var id: Int { rawValue }
+        var label: String {
+            switch self {
+            case .vector2D: return L("2D Vector", "2D Vector")
+            case .cockpit25D: return "2.5D"
+            case .hdImage2D: return L("2D HD (Ảnh)", "2D HD (Img)")
+            }
+        }
+    }
+
     @Published var showClock: Bool { didSet { save() } }
     /// Centre of the time pill on each face shape, as fractions of the screen (dragged in Settings).
     /// The watch picks the one for its own shape.
@@ -73,8 +87,10 @@ final class WatchSettings: ObservableObject {
     @Published var showZoomCtrl: Bool { didSet { save() } }
     /// Dual-Mode: 0 = Live Stream `vp` (default), 1 = Offline City Tiles + Auto-Fallback.
     @Published var mapMode: Int { didSet { save() } }
-    /// 2.5D Game/Cockpit perspective mode on Watch (OFF by default).
-    @Published var gameMode25D: Bool { didSet { save() } }
+    /// Watch navigation display mode: 0 = 2D Vector Canvas, 1 = 2.5D Cockpit, 2 = 2D HD Map Image (zero-canvas, ultra-smooth on GT 5 Pro).
+    @Published var watchViewMode: WatchViewMode { didSet { save() } }
+    var gameMode25D: Bool { watchViewMode == .cockpit25D }
+    var hdImageMode: Bool { watchViewMode == .hdImage2D }
     /// Wrist Angle Offset in degrees [-90, +90] for comfortable riding angle.
     @Published var wristOffsetDeg: Int {
         didSet {
@@ -114,7 +130,13 @@ final class WatchSettings: ObservableObject {
         showAlerts = defaults.object(forKey: "watch.al") as? Bool ?? false
         showZoomCtrl = defaults.object(forKey: "watch.zc") as? Bool ?? false
         mapMode = defaults.integer(forKey: "watch.mapMode")
-        gameMode25D = defaults.object(forKey: "watch.g25") as? Bool ?? false
+        if let rawMode = defaults.object(forKey: "watch.viewMode") as? Int,
+           let parsed = WatchViewMode(rawValue: rawMode) {
+            watchViewMode = parsed
+        } else {
+            let legacy25 = defaults.object(forKey: "watch.g25") as? Bool ?? false
+            watchViewMode = legacy25 ? .cockpit25D : .vector2D
+        }
         wristOffsetDeg = max(-90, min(90, defaults.integer(forKey: "watch.wo")))
         needsSync = defaults.bool(forKey: "watch.needsSync")
     }
@@ -143,7 +165,8 @@ final class WatchSettings: ObservableObject {
         defaults.set(showAlerts, forKey: "watch.al")
         defaults.set(showZoomCtrl, forKey: "watch.zc")
         defaults.set(mapMode, forKey: "watch.mapMode")
-        defaults.set(gameMode25D, forKey: "watch.g25")
+        defaults.set(watchViewMode.rawValue, forKey: "watch.viewMode")
+        defaults.set(watchViewMode == .cockpit25D, forKey: "watch.g25")
         defaults.set(wristOffsetDeg, forKey: "watch.wo")
         needsSync = true
         defaults.set(true, forKey: "watch.needsSync")
@@ -194,7 +217,7 @@ final class WatchSettings: ObservableObject {
         let e2 = faceShape == .round ? hudExt2Round : hudExt2Rect
         let hud = "[\(pm(trip.x)),\(pm(trip.y)),\(pm(sl.x)),\(pm(sl.y)),\(pm(e1.x)),\(pm(e1.y)),\(pm(e2.x)),\(pm(e2.y))]"
         let isGT = roadDetail == .full
-        return "{\"t\":\"cfg\",\"as\":\(autoStart ? 1 : 0),\"vb\":\(vibrate ? 1 : 0),\"ks\":\(keepScreenOn ? 1 : 0),\"zm\":\(zoom.rawValue),\"th\":\"\(theme.rawValue)\",\"lg\":\"\(L10n.code)\",\"ck\":\(showClock ? 1 : 0),\"cr\":\(permille(clockRect)),\"cc\":\(permille(clockRound)),\"wo\":\(wristOffsetDeg),\"m\":\(mapMode),\"g25\":\(gameMode25D ? 1 : 0),\"dt\":\(dynamicFrameIntervalMs),\"smR\":\(dynamicSmoothRadiusM),\"ml\":\(dynamicMaxLabels),\"sb\":\(isGT && showBlocks ? 1 : 0),\"sa\":\(isGT && showAlerts ? 1 : 0),\"sz\":\(isGT && showZoomCtrl ? 1 : 0),\"hud\":\(hud)}"
+        return "{\"t\":\"cfg\",\"as\":\(autoStart ? 1 : 0),\"vb\":\(vibrate ? 1 : 0),\"ks\":\(keepScreenOn ? 1 : 0),\"zm\":\(zoom.rawValue),\"th\":\"\(theme.rawValue)\",\"lg\":\"\(L10n.code)\",\"ck\":\(showClock ? 1 : 0),\"cr\":\(permille(clockRect)),\"cc\":\(permille(clockRound)),\"wo\":\(wristOffsetDeg),\"m\":\(mapMode),\"g25\":\(watchViewMode.rawValue),\"dt\":\(dynamicFrameIntervalMs),\"smR\":\(dynamicSmoothRadiusM),\"ml\":\(dynamicMaxLabels),\"sb\":\(isGT && showBlocks ? 1 : 0),\"sa\":\(isGT && showAlerts ? 1 : 0),\"sz\":\(isGT && showZoomCtrl ? 1 : 0),\"hud\":\(hud)}"
     }
 
     private static func point(_ array: [Any]?) -> CGPoint? {
