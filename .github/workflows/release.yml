@@ -23,7 +23,7 @@ jobs:
   release:
     # Only from main or v* release tags, so a build never comes from a feature branch by mistake.
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 45
     env:
       WE_SETTINGS: >-
