@@ -164,14 +164,14 @@ struct SettingsScreen: View {
                         HStack(spacing: 10) {
                             Image(systemName: "applewatch")
                                 .font(.subheadline)
-                                .foregroundStyle(name == link.watchName ? Brand.teal : .secondary)
+                                .foregroundStyle(name == link.watchName ? Color.accentColor : .secondary)
                             Text(name)
                                 .font(.subheadline)
                                 .foregroundStyle(.primary)
                             Spacer()
                             if name == link.watchName {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .foregroundStyle(Brand.teal)
+                                    .foregroundStyle(Color.accentColor)
                             }
                         }
                     }
