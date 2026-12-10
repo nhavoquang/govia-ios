@@ -1,10 +1,12 @@
 import CoreLocation
 import MapKit
+import MapLibre
 import UIKit
 
-/// Renders compact, heading-up 240x240 JPEG map tiles on the iPhone using MapKit's
-/// `MKMapSnapshotter` + CoreGraphics route overlay, then splits the Base64 payload into
-/// Wear Engine P2P JSON chunks (`<= 800 B` each) for the Watch's zero-canvas `navimg` page.
+/// Renders heading-up map frames for the watch's `navimg` page: a MapLibre (OpenFreeMap / OpenStreetMap) snapshot at
+/// half the watch resolution plus a margin, with the route drawn on top, quantised to a fixed 64-colour palette,
+/// run-length encoded and split into Wear Engine P2P JSON chunks (each well under 900 B).
+/// The watch shows the frame at 2x so it fills the screen, and slides it between frames using the live `pos` packets.
 enum WatchMapSnapshotter {
     struct Frame {
         let id: Int
@@ -12,11 +14,40 @@ enum WatchMapSnapshotter {
         let byteCount: Int
     }
 
-    private static let pixelSize = CGSize(width: 240, height: 240)
-    private static let maxB64ChunkChars = 680
+    /// Image pixels shown per screen pixel (the watch scales by this).
+    static let scale = 2
+    /// Extra image pixels on every side, so the watch can slide the frame between two frames without gaps.
+    static let margin = 14
 
-    /// Renders a heading-up JPEG snapshot with the route polyline drawn on top and returns
-    /// ready-to-send P2P JSON packets: `{"t":"img","id":<id>,"i":<idx>,"n":<total>,"d":"<b64>"}`.
+    static func screenSize(round: Bool) -> (w: Int, h: Int) { round ? (466, 466) : (408, 480) }
+    static func imageSize(round: Bool) -> (w: Int, h: Int) {
+        let s = screenSize(round: round)
+        return (s.w / scale + 2 * margin, s.h / scale + 2 * margin)
+    }
+
+    /// 2 bits per channel; index = r*16 + g*4 + b. The watch decodes with the same levels.
+    private static let levels: [Int] = [8, 80, 152, 240]
+    private static let maxChunks = 250
+    /// The rider sits 8 % of the screen height below the screen centre.
+    private static let lookAheadFrac = 0.08
+
+    /// Visible ground height of the whole screen, in metres.
+    private static func visibleHeightM(_ zoom: WatchSettings.Zoom) -> Double {
+        switch zoom {
+        case .near: return 300
+        case .medium: return 450
+        case .far: return 700
+        }
+    }
+
+    private struct Base {
+        let image: UIImage
+        let point: (CLLocationCoordinate2D) -> CGPoint
+    }
+
+    /// Renders one frame and returns ready-to-send packets:
+    /// `{"t":"img","id":<id>,"i":<idx>,"n":<total>,"o":<start pixel>,"d":"<b64 RLE>"}`; chunk 0 also carries the frame
+    /// geometry (`c` rider lat/lon, `h` heading, `q` metres per image pixel x100, `w`/`x` size, `k` scale).
     static func renderFrame(
         id: Int,
         center: CLLocationCoordinate2D,
@@ -26,89 +57,37 @@ enum WatchMapSnapshotter {
         showPOI: Bool,
         showBuildings: Bool,
         routeCoords: [CLLocationCoordinate2D],
-        offRouteGuide: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)? = nil
+        offRouteGuide: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)? = nil,
+        round: Bool = false
     ) async -> Frame? {
         let isLight = style.isLight
-        let cameraDist: CLLocationDistance
-        switch zoom {
-        case .near: cameraDist = 520
-        case .medium: cameraDist = 820
-        case .far: cameraDist = 1250
-        }
+        let (w, h) = imageSize(round: round)
+        let scr = screenSize(round: round)
+        let scrImgH = Double(scr.h / scale)
+        let mpp = visibleHeightM(zoom) / scrImgH
+        let aheadCenter = offsetCoordinate(center, meters: lookAheadFrac * scrImgH * mpp, bearingDeg: headingDeg)
+        let size = CGSize(width: w, height: h)
 
-        // MapKit's default vertical FOV is ~30 deg -> visible ground height ~= 0.536 * cameraDist.
-        // Shifting center forward by 0.065 * cameraDist places the rider coordinate cleanly at ~62%
-        // from the top, matching nav_arrow.png on both Fit 4 and GT 5 Pro.
-        let lookAheadM = cameraDist * 0.065
-        let aheadCenter = offsetCoordinate(center, meters: lookAheadM, bearingDeg: headingDeg)
-
-        let options = MKMapSnapshotter.Options()
-        options.size = pixelSize
-        options.scale = 1.0
-        options.traitCollection = UITraitCollection(userInterfaceStyle: isLight ? .light : .dark)
-
-        let poiFilter: MKPointOfInterestFilter = showPOI ? .includingAll : .excludingAll
-        if #available(iOS 17.0, *) {
-            switch style {
-            case .satellite:
-                let cfg = MKHybridMapConfiguration(elevationStyle: .flat)
-                cfg.pointOfInterestFilter = poiFilter
-                cfg.showsTraffic = false
-                options.preferredConfiguration = cfg
-            case .darkSimple, .lightSimple:
-                let cfg = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
-                cfg.pointOfInterestFilter = poiFilter
-                cfg.showsTraffic = false
-                options.preferredConfiguration = cfg
-            case .darkModern, .lightModern:
-                let cfg = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .default)
-                cfg.pointOfInterestFilter = poiFilter
-                cfg.showsTraffic = false
-                options.preferredConfiguration = cfg
-            }
+        let base: Base?
+        if style == .satellite {
+            base = await mapKitBase(center: aheadCenter, heading: headingDeg, mpp: mpp, size: size, showPOI: showPOI)
         } else {
-            switch style {
-            case .satellite:
-                options.mapType = .hybrid
-            case .darkSimple, .lightSimple:
-                options.mapType = .mutedStandard
-            case .darkModern, .lightModern:
-                options.mapType = .standard
-            }
-            options.pointOfInterestFilter = poiFilter
-            options.showsBuildings = showBuildings
+            base = await mapLibreBase(center: aheadCenter, heading: headingDeg, mpp: mpp, size: size, style: style)
         }
+        guard let base, !Task.isCancelled else { return nil }
 
-        let camera = MKMapCamera(
-            lookingAtCenter: aheadCenter,
-            fromDistance: cameraDist,
-            pitch: 0,
-            heading: headingDeg
-        )
-        options.camera = camera
-
-        let snapshotter = MKMapSnapshotter(options: options)
-        let snapshot: MKMapSnapshotter.Snapshot
-        do {
-            snapshot = try await snapshotter.start()
-        } catch {
-            return nil
-        }
-
-        // Draw crisp anti-aliased route polyline onto the 240x240 snapshot.
         let fmt = UIGraphicsImageRendererFormat()
         fmt.scale = 1.0
         fmt.opaque = true
-        let renderer = UIGraphicsImageRenderer(size: pixelSize, format: fmt)
+        let renderer = UIGraphicsImageRenderer(size: size, format: fmt)
         let composed = renderer.image { ctx in
-            snapshot.image.draw(at: .zero)
+            base.image.draw(in: CGRect(origin: .zero, size: size))
             guard routeCoords.count >= 2 else { return }
 
             let cg = ctx.cgContext
             cg.setLineCap(.round)
             cg.setLineJoin(.round)
 
-            // Collect nearby route vertices (skip far-away points to keep path light).
             let path = CGMutablePath()
             var started = false
             var lastPt: CGPoint?
@@ -120,8 +99,8 @@ enum WatchMapSnapshotter {
                     lastPt = nil
                     continue
                 }
-                let pt = snapshot.point(for: coord)
-                if let prev = lastPt, hypot(pt.x - prev.x, pt.y - prev.y) < 1.5 {
+                let pt = base.point(coord)
+                if let prev = lastPt, hypot(pt.x - prev.x, pt.y - prev.y) < 1.0 {
                     continue
                 }
                 if !started {
@@ -132,44 +111,36 @@ enum WatchMapSnapshotter {
                 }
                 lastPt = pt
             }
-
             guard !path.isEmpty else { return }
 
-            // Outer casing for high contrast on both dark and light maps.
             cg.addPath(path)
             cg.setStrokeColor(isLight ? UIColor.white.cgColor : UIColor(red: 0.03, green: 0.25, blue: 0.22, alpha: 1).cgColor)
-            cg.setLineWidth(11.0)
-            cg.strokePath()
-
-            // Inner GoVia teal route ribbon.
-            cg.addPath(path)
-            cg.setStrokeColor(UIColor(red: 0.086, green: 0.702, blue: 0.604, alpha: 1).cgColor)
             cg.setLineWidth(7.0)
             cg.strokePath()
 
-            // When slightly off-route (offState == 1), draw a crisp dashed amber guide back to the route.
+            cg.addPath(path)
+            cg.setStrokeColor(UIColor(red: 0.086, green: 0.702, blue: 0.604, alpha: 1).cgColor)
+            cg.setLineWidth(4.5)
+            cg.strokePath()
+
             if let guide = offRouteGuide {
-                let pFrom = snapshot.point(for: guide.from)
-                let pTo = snapshot.point(for: guide.to)
+                let pFrom = base.point(guide.from)
+                let pTo = base.point(guide.to)
                 cg.saveGState()
-                cg.setLineDash(phase: 0, lengths: [8, 6])
+                cg.setLineDash(phase: 0, lengths: [5, 4])
                 cg.setStrokeColor(UIColor(red: 1.0, green: 0.70, blue: 0.0, alpha: 1).cgColor)
-                cg.setLineWidth(5.0)
+                cg.setLineWidth(3.0)
                 cg.move(to: pFrom)
                 cg.addLine(to: pTo)
                 cg.strokePath()
                 cg.setLineDash(phase: 0, lengths: [])
                 cg.setFillColor(UIColor(red: 1.0, green: 0.70, blue: 0.0, alpha: 1).cgColor)
-                cg.fillEllipse(in: CGRect(x: pTo.x - 5, y: pTo.y - 5, width: 10, height: 10))
+                cg.fillEllipse(in: CGRect(x: pTo.x - 3, y: pTo.y - 3, width: 6, height: 6))
                 cg.restoreGState()
             }
         }
 
-
-        // Native Huawei LiteOS `.bin` frame: 240x240 BGRA, streamed as RLE of a fixed 64-colour palette
-        // (4 levels per channel: index = r4*16 + g4*4 + b4, level*85). Messages carry the start pixel `o`.
         guard let cgImage = composed.cgImage else { return nil }
-        let w = 240, h = 240
         let rgba = UnsafeMutablePointer<UInt8>.allocate(capacity: w * h * 4)
         rgba.initialize(repeating: 0, count: w * h * 4)
         defer { rgba.deallocate() }
@@ -178,7 +149,21 @@ enum WatchMapSnapshotter {
                                    space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
         bctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
 
-        @inline(__always) func q(_ v: UInt8) -> Int { min(3, (Int(v) + 42) / 85) }
+        // Nearest of the 4 levels per channel (thresholds are the midpoints between levels).
+        @inline(__always) func q(_ v: UInt8) -> Int {
+            let x = Int(v)
+            return x < 44 ? 0 : (x < 116 ? 1 : (x < 196 ? 2 : 3))
+        }
+        let total = w * h
+        var pal = [UInt8](repeating: 0, count: total)
+        for i in 0..<total {
+            let o = i * 4
+            pal[i] = UInt8(q(rgba[o]) * 16 + q(rgba[o + 1]) * 4 + q(rgba[o + 2]))
+        }
+
+        let meta = String(format: ",\"c\":[%.5f,%.5f],\"h\":%d,\"q\":%d,\"w\":%d,\"x\":%d,\"k\":%d",
+                          center.latitude, center.longitude, Int(headingDeg.rounded()) % 360,
+                          Int((mpp * 100).rounded()), w, h, scale)
         var chunks: [String] = []
         var cur: [UInt8] = []
         var curStart = 0
@@ -186,37 +171,134 @@ enum WatchMapSnapshotter {
         func flush() {
             guard !cur.isEmpty else { return }
             let b64 = Data(cur).base64EncodedString()
-            chunks.append("{\"t\":\"img\",\"id\":\(id),\"i\":\(chunks.count),\"n\":@@N@@,\"o\":\(curStart),\"d\":\"\(b64)\"}")
+            let extra = chunks.isEmpty ? meta : ""
+            chunks.append("{\"t\":\"img\",\"id\":\(id),\"i\":\(chunks.count),\"n\":@@N@@,\"o\":\(curStart)\(extra),\"d\":\"\(b64)\"}")
             curStart += curPx
             cur.removeAll(keepingCapacity: true)
             curPx = 0
         }
         var px = 0
-        let total = w * h
         while px < total {
-            let o = px * 4
-            let idx = q(rgba[o]) * 16 + q(rgba[o + 1]) * 4 + q(rgba[o + 2])
+            let idx = pal[px]
             var run = 1
-            while px + run < total, run < 255 {
-                let o2 = (px + run) * 4
-                if q(rgba[o2]) * 16 + q(rgba[o2 + 1]) * 4 + q(rgba[o2 + 2]) != idx { break }
-                run += 1
-            }
+            while px + run < total, run < 255, pal[px + run] == idx { run += 1 }
             var left = run
             while left > 0 {
                 let take = min(left, 1200 - curPx)
-                cur.append(UInt8(take)); cur.append(UInt8(idx))
+                cur.append(UInt8(take)); cur.append(idx)
                 curPx += take
                 left -= take
-                if curPx >= 1200 || cur.count >= 440 { flush() }
+                if curPx >= 1200 || cur.count >= 420 { flush() }
             }
             px += run
         }
         flush()
-        guard chunks.count > 0, chunks.count <= 120 else { return nil }
+        guard chunks.count > 0, chunks.count <= maxChunks else { return nil }
         let n = chunks.count
         chunks = chunks.map { $0.replacingOccurrences(of: "@@N@@", with: String(n)) }
         return Frame(id: id, chunks: chunks, byteCount: chunks.reduce(0) { $0 + $1.utf8.count })
+    }
+
+    // MARK: - Map sources
+
+    /// OpenFreeMap vector tiles (OpenStreetMap data) through MapLibre: the same source as the phone's own map.
+    @MainActor
+    private static func mapLibreBase(center: CLLocationCoordinate2D, heading: Double, mpp: Double,
+                                     size: CGSize, style: WatchSettings.HDMapStyle) async -> Base? {
+        guard let styleURL = await styleURL(for: style) else { return nil }
+        let zoom = log2(78_271.517 * cos(center.latitude * .pi / 180) / mpp)
+        let cam = MLNMapCamera(lookingAtCenter: center, altitude: 1000, pitch: 0, heading: heading)
+        let opts = MLNMapSnapshotOptions(styleURL: styleURL, camera: cam, size: size)
+        opts.zoomLevel = zoom
+        opts.scale = 1
+        let snapper = MLNMapSnapshotter(options: opts)
+        return await withCheckedContinuation { (cont: CheckedContinuation<Base?, Never>) in
+            snapper.start { snapshot, _ in
+                _ = snapper // keep the snapshotter alive until it finishes
+                if let snapshot {
+                    cont.resume(returning: Base(image: snapshot.image, point: { snapshot.point(for: $0) }))
+                } else {
+                    cont.resume(returning: nil)
+                }
+            }
+        }
+    }
+
+    private static var darkStyleURL: URL?
+
+    /// Light styles come straight from OpenFreeMap. The dark style is OpenFreeMap's `positron` with its colours
+    /// replaced (dark land, lighter grey roads, light text), saved once in the caches folder.
+    private static func styleURL(for style: WatchSettings.HDMapStyle) async -> URL? {
+        let name = style == .lightModern ? "bright" : "positron"
+        guard let remote = URL(string: "https://tiles.openfreemap.org/styles/\(name)") else { return nil }
+        if style.isLight { return remote }
+        if let u = darkStyleURL, FileManager.default.fileExists(atPath: u.path) { return u }
+        guard let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let file = dir.appendingPathComponent("watch-dark-style.json")
+        if FileManager.default.fileExists(atPath: file.path) {
+            darkStyleURL = file
+            return file
+        }
+        guard let (data, _) = try? await URLSession.shared.data(from: remote),
+              var json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              var layers = json["layers"] as? [[String: Any]] else { return nil }
+        for i in layers.indices {
+            var layer = layers[i]
+            let type = layer["type"] as? String ?? ""
+            let id = (layer["id"] as? String ?? "").lowercased()
+            var paint = layer["paint"] as? [String: Any] ?? [:]
+            switch type {
+            case "background":
+                paint["background-color"] = "#0b0e13"
+            case "fill":
+                paint["fill-color"] = id.contains("water") ? "#06080b" : (id.contains("building") ? "#171c25" : "#10141b")
+                paint.removeValue(forKey: "fill-outline-color")
+            case "fill-extrusion":
+                paint["fill-extrusion-color"] = "#171c25"
+            case "line":
+                if id.contains("water") {
+                    paint["line-color"] = "#06080b"
+                } else if id.contains("casing") || id.contains("outline") {
+                    paint["line-color"] = "#0b0e13"
+                } else if id.contains("boundary") {
+                    paint["line-color"] = "#2a303a"
+                } else {
+                    paint["line-color"] = "#4b5361"
+                }
+            case "symbol":
+                paint["text-color"] = "#d9dee8"
+                paint["text-halo-color"] = "#0b0e13"
+            default:
+                break
+            }
+            layer["paint"] = paint
+            layers[i] = layer
+        }
+        json["layers"] = layers
+        guard let out = try? JSONSerialization.data(withJSONObject: json), (try? out.write(to: file)) != nil else { return nil }
+        darkStyleURL = file
+        return file
+    }
+
+    /// Satellite only: MapKit has the only imagery source in the app.
+    private static func mapKitBase(center: CLLocationCoordinate2D, heading: Double, mpp: Double,
+                                   size: CGSize, showPOI: Bool) async -> Base? {
+        let options = MKMapSnapshotter.Options()
+        options.size = size
+        options.scale = 1.0
+        options.traitCollection = UITraitCollection(userInterfaceStyle: .dark)
+        if #available(iOS 17.0, *) {
+            let cfg = MKHybridMapConfiguration(elevationStyle: .flat)
+            cfg.pointOfInterestFilter = showPOI ? .includingAll : .excludingAll
+            options.preferredConfiguration = cfg
+        } else {
+            options.mapType = .hybrid
+        }
+        // MapKit's default vertical FOV is ~30 deg -> visible ground height ~= 0.536 * camera distance.
+        let dist = mpp * Double(size.height) / 0.536
+        options.camera = MKMapCamera(lookingAtCenter: center, fromDistance: dist, pitch: 0, heading: heading)
+        guard let snapshot = try? await MKMapSnapshotter(options: options).start() else { return nil }
+        return Base(image: snapshot.image, point: { snapshot.point(for: $0) })
     }
 
     private static func offsetCoordinate(_ coord: CLLocationCoordinate2D, meters: Double, bearingDeg: Double) -> CLLocationCoordinate2D {

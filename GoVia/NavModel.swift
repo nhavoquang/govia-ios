@@ -607,8 +607,10 @@ final class NavModel: ObservableObject {
             } ?? 999
             let turnDeg = lastImgHeading < -900 ? 999 : Self.angleDiffDeg(hdgDeg, lastImgHeading)
             let offChanged = offState != lastImgOffState
-            let sharpTurn = turnDeg >= 25 && elapsed >= 1.1
-            let normalUpdate = elapsed >= 2.0 && (movedM >= 18 || turnDeg >= 14 || elapsed >= 4.5)
+            // The watch slides the last frame with every `pos` packet, so a new frame is only needed once the rider
+            // has moved a few metres or turned; while one is still being sent nothing new is rendered.
+            let sharpTurn = turnDeg >= 20 && elapsed >= 0.8
+            let normalUpdate = elapsed >= 1.0 && (movedM >= 7 || turnDeg >= 10 || elapsed >= 4.0)
             // Use `lastImgCoord == nil` (reset on route start / reroute / settings change) instead of `force`
             // so RouteSimulator's frequent `force: true` ticks never flood snapshot rendering.
             let shouldRender = lastImgCoord == nil || offChanged || sharpTurn || normalUpdate
@@ -619,6 +621,7 @@ final class NavModel: ObservableObject {
                 let style = watchSettings.hdMapStyle
                 let showPOI = watchSettings.hdShowPOI
                 let showBuildings = watchSettings.hdShowBuildings
+                let isRound = watchSettings.faceShape == .round
                 let coords = route?.coordinates ?? []
                 let guide: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)?
                 if offState == 1, let target = snappedCoord {
@@ -641,7 +644,8 @@ final class NavModel: ObservableObject {
                         showPOI: showPOI,
                         showBuildings: showBuildings,
                         routeCoords: coords,
-                        offRouteGuide: guide
+                        offRouteGuide: guide,
+                        round: isRound
                     ), !Task.isCancelled else { return }
                     guard let self, self.activeWatchRouteId != nil, self.watchSettings.hdImageMode else { return }
                     await self.watchLink.sendImageFrame(frame.chunks)
