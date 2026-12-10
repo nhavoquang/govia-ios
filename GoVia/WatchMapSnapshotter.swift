@@ -44,10 +44,16 @@ enum WatchMapSnapshotter {
         options.scale = 1.0
         options.traitCollection = UITraitCollection(userInterfaceStyle: isLight ? .light : .dark)
 
-        let config = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
-        config.showsTraffic = false
-        config.pointOfInterestFilter = .excludingAll
-        options.preferredConfiguration = config
+        if #available(iOS 17.0, *) {
+            let config = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
+            config.showsTraffic = false
+            config.pointOfInterestFilter = .excludingAll
+            options.preferredConfiguration = config
+        } else {
+            options.mapType = .mutedStandard
+            options.pointOfInterestFilter = .excludingAll
+            options.showsBuildings = false
+        }
 
         let camera = MKMapCamera(
             lookingAtCenter: aheadCenter,
