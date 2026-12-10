@@ -20,8 +20,14 @@ enum WatchMapSnapshotter {
     static let margin = 14
 
     static func screenSize(round: Bool) -> (w: Int, h: Int) { round ? (466, 466) : (408, 480) }
-    static func imageSize(round: Bool, scale sc: Int = scale) -> (w: Int, h: Int) {
+    static func imageSize(round: Bool, scale sc: Int = scale, northUp: Bool = false) -> (w: Int, h: Int) {
         let s = screenSize(round: round)
+        if northUp {
+            // A north-up square the watch rotates: it must still cover the screen at any angle, plus 60 px of slide room.
+            // 270 / 345 = distance (screen px) from the arrow (58% down) to the farthest visible point.
+            let side = Int((2 * ((round ? 270.0 : 345.0) + 60.0) / Double(sc)).rounded(.up))
+            return (side, side)
+        }
         return (s.w / sc + 2 * margin, s.h / sc + 2 * margin)
     }
 
@@ -34,18 +40,23 @@ enum WatchMapSnapshotter {
         /// RLE bytes (or file bytes) per message.
         let payloadBytes: Int
         let pacingMs: Int
+        /// true = the map is drawn north-up and the watch rotates it to the heading (sent in `nu`).
+        var northUp = false
     }
     static let testModes: [TestMode] = [
         TestMode(label: "0 · RLE 64 màu, mảnh nhỏ, nghỉ 25ms (hiện tại)", scale: 2, format: 0, payloadBytes: 420, pacingMs: 25),
         TestMode(label: "1 · RLE 64 màu, mảnh lớn, không nghỉ", scale: 2, format: 0, payloadBytes: 560, pacingMs: 0),
-        TestMode(label: "2 · PNG (màu giảm)", scale: 2, format: 1, payloadBytes: 560, pacingMs: 0),
-        TestMode(label: "3 · JPEG 50%", scale: 2, format: 2, payloadBytes: 560, pacingMs: 0),
-        TestMode(label: "4 · RLE, ảnh nhỏ hơn (phóng 3x), mảnh lớn", scale: 3, format: 0, payloadBytes: 560, pacingMs: 0),
+        TestMode(label: "2 · PNG (màu giảm), mảnh 560 B", scale: 2, format: 1, payloadBytes: 560, pacingMs: 0),
+        TestMode(label: "3 · RLE, tin rất lớn (1500 B)", scale: 2, format: 0, payloadBytes: 1500, pacingMs: 0),
+        TestMode(label: "4 · PNG, tin rất lớn (3000 B)", scale: 2, format: 1, payloadBytes: 3000, pacingMs: 0),
+        TestMode(label: "5 · RLE, phóng 3x, mảnh lớn", scale: 3, format: 0, payloadBytes: 560, pacingMs: 0),
+        TestMode(label: "6 · Hướng Bắc, đồng hồ xoay (RLE 1500 B, phóng 4x)", scale: 4, format: 0, payloadBytes: 1500, pacingMs: 0, northUp: true),
+        TestMode(label: "7 · Hướng Bắc, đồng hồ xoay (PNG 3000 B, phóng 4x)", scale: 4, format: 1, payloadBytes: 3000, pacingMs: 0, northUp: true),
     ]
     static func testMode(_ i: Int) -> TestMode { testModes[min(max(i, 0), testModes.count - 1)] }
 
-    /// 2 bits per channel; index = r*16 + g*4 + b. The watch decodes with the same levels.
-    private static let levels: [Int] = [8, 80, 152, 240]
+    /// 2 bits per channel; index = r*16 + g*4 + b. True AMOLED black (0) & pure white (255) for crisp dark-map contrast.
+    private static let levels: [Int] = [0, 72, 160, 255]
     private static let maxChunks = 250
     /// Why the last `renderFrame` returned nil (sent to the watch status line for diagnosis).
     static var lastFailure = ""
@@ -84,18 +95,20 @@ enum WatchMapSnapshotter {
     ) async -> Frame? {
         let isLight = style.isLight
         let tm = testMode(mode)
-        let (w, h) = imageSize(round: round, scale: tm.scale)
+        let nu = tm.northUp
+        let (w, h) = imageSize(round: round, scale: tm.scale, northUp: nu)
         let scr = screenSize(round: round)
         let scrImgH = Double(scr.h / tm.scale)
         let mpp = visibleHeightM(zoom) / scrImgH
-        let aheadCenter = offsetCoordinate(center, meters: lookAheadFrac * scrImgH * mpp, bearingDeg: headingDeg)
+        let camHeading: Double = nu ? 0 : headingDeg
+        let aheadCenter = nu ? center : offsetCoordinate(center, meters: lookAheadFrac * scrImgH * mpp, bearingDeg: headingDeg)
         let size = CGSize(width: w, height: h)
 
         let base: Base?
         if style == .satellite {
-            base = await mapKitBase(center: aheadCenter, heading: headingDeg, mpp: mpp, size: size, showPOI: showPOI)
+            base = await mapKitBase(center: aheadCenter, heading: camHeading, mpp: mpp, size: size, showPOI: showPOI)
         } else {
-            base = await mapLibreBase(center: aheadCenter, heading: headingDeg, mpp: mpp, size: size, style: style)
+            base = await mapLibreBase(center: aheadCenter, heading: camHeading, mpp: mpp, size: size, style: style)
         }
         guard let base else { lastFailure = "snap nil"; return nil }
         guard !Task.isCancelled else { lastFailure = "cancel"; return nil }
@@ -186,8 +199,8 @@ enum WatchMapSnapshotter {
         }
 
         let meta = String(format: ",\"c\":[%.5f,%.5f],\"h\":%d,\"q\":%d,\"w\":%d,\"x\":%d,\"k\":%d",
-                          center.latitude, center.longitude, Int(headingDeg.rounded()) % 360,
-                          Int((mpp * 100).rounded()), w, h, tm.scale)
+                          center.latitude, center.longitude, Int(camHeading.rounded()) % 360,
+                          Int((mpp * 100).rounded()), w, h, tm.scale) + (nu ? ",\"nu\":1" : "")
         if tm.format != 0 {
             // PNG / JPEG: the watch writes the bytes to a file (`o` = byte offset) and its own decoder shows it.
             let data: Data?
@@ -217,7 +230,7 @@ enum WatchMapSnapshotter {
             fchunks = fchunks.map { $0.replacingOccurrences(of: "@@N@@", with: String(fn)) }
             return Frame(id: id, chunks: fchunks, byteCount: data.count)
         }
-        let pxCap = tm.payloadBytes > 420 ? 2000 : 1200
+        let pxCap = tm.payloadBytes >= 1500 ? 2500 : (tm.payloadBytes > 420 ? 2000 : 1200)
         var chunks: [String] = []
         var cur: [UInt8] = []
         var curStart = 0

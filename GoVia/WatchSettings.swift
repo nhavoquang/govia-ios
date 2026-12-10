@@ -171,7 +171,7 @@ final class WatchSettings: ObservableObject {
         hdMapStyle = HDMapStyle(rawValue: defaults.string(forKey: "watch.hdStyle") ?? "") ?? .darkSimple
         hdShowPOI = defaults.object(forKey: "watch.hdPoi") as? Bool ?? false
         hdShowBuildings = defaults.object(forKey: "watch.hdBld") as? Bool ?? false
-        hdTestMode = defaults.integer(forKey: "watch.hdTest")
+        hdTestMode = defaults.object(forKey: "watch.hdTest") as? Int ?? 5
         wristOffsetDeg = max(-90, min(90, defaults.integer(forKey: "watch.wo")))
         needsSync = defaults.bool(forKey: "watch.needsSync")
     }
