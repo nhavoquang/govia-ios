@@ -110,6 +110,13 @@ jobs:
           pbxproj.write_text(content, encoding="utf-8")
           EOF
 
+      - name: Clean up stale CI Development certificates
+        env:
+          ASC_KEY_PATH: ${{ runner.temp }}/asc/AuthKey.p8
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: python3 scripts/cleanup-ci-dev-certs.py
+
       - name: Archive
         env:
           TEAM: ${{ secrets.APPLE_TEAM_ID }}
@@ -158,6 +165,14 @@ jobs:
             -authenticationKeyPath "$RUNNER_TEMP/asc/AuthKey.p8" \
             -authenticationKeyID "$KEY_ID" \
             -authenticationKeyIssuerID "$ISSUER"
+
+      - name: Revoke ephemeral CI Development certificates
+        if: always()
+        env:
+          ASC_KEY_PATH: ${{ runner.temp }}/asc/AuthKey.p8
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: python3 scripts/cleanup-ci-dev-certs.py
 
       - name: Remove API key
         if: always()
