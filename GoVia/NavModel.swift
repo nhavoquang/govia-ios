@@ -117,6 +117,35 @@ final class NavModel: ObservableObject {
     private var lastImgHeading: Double = -999
     private var lastImgOffState: Int = -1
     private var imgRenderTask: Task<Void, Never>?
+    private var imgRouteIdx = 0
+    private var imgRouteCount = 0
+
+    /// The part of the route still ahead of the rider, starting at the rider: the watch map shows no route behind them.
+    private func routeAhead(_ all: [CLLocationCoordinate2D], from c: CLLocationCoordinate2D) -> [CLLocationCoordinate2D] {
+        guard all.count > 1 else { return all }
+        if all.count != imgRouteCount { imgRouteCount = all.count; imgRouteIdx = 0 }
+        let cosLat = cos(c.latitude * .pi / 180)
+        let lo = max(0, imgRouteIdx - 3), hi = min(all.count - 1, imgRouteIdx + 400)
+        var best = lo
+        var bestD = Double.greatestFiniteMagnitude
+        for i in lo...hi {
+            let dy = all[i].latitude - c.latitude
+            let dx = (all[i].longitude - c.longitude) * cosLat
+            let d = dx * dx + dy * dy
+            if d < bestD { bestD = d; best = i }
+        }
+        imgRouteIdx = best
+        // Keep the nearest vertex only if the rider has not passed it yet.
+        var first = best
+        if best < all.count - 1 {
+            let sx = (all[best + 1].longitude - all[best].longitude) * cosLat
+            let sy = all[best + 1].latitude - all[best].latitude
+            let rx = (all[best].longitude - c.longitude) * cosLat
+            let ry = all[best].latitude - c.latitude
+            if rx * sx + ry * sy < 0 { first = best + 1 }
+        }
+        return [c] + Array(all[first...])
+    }
     @Published private(set) var lastLiveLocation: CLLocation?
     private var liveBeaconTask: Task<Void, Never>?
     private var posSeq: Int = 0
@@ -622,7 +651,7 @@ final class NavModel: ObservableObject {
                 let showPOI = watchSettings.hdShowPOI
                 let showBuildings = watchSettings.hdShowBuildings
                 let isRound = watchSettings.faceShape == .round
-                let coords = route?.coordinates ?? []
+                let coords = routeAhead(route?.coordinates ?? [], from: center)
                 let guide: (from: CLLocationCoordinate2D, to: CLLocationCoordinate2D)?
                 if offState == 1, let target = snappedCoord {
                     guide = (location.coordinate, target)
