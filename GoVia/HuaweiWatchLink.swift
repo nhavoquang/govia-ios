@@ -191,6 +191,11 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     private var queuedPos: String?
     private var queuedVp: String?
     private var queuedImgChunks: [String] = []
+    /// Per-frame send statistics, reported to the watch status line (temporary diagnostics).
+    private var imgSentCount = 0
+    private var imgTotalCount = 0
+    private var imgStartedAt = Date()
+    private func dbgMessage(_ text: String) -> String { "{\"t\":\"dbg\",\"m\":\"\(text)\"}" }
     var hasPendingImageChunks: Bool { !queuedImgChunks.isEmpty }
     func clearPendingImageChunks() { queuedImgChunks.removeAll() }
     private static let authKey = "wearEngine.authorized.v1"
@@ -443,6 +448,9 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     /// Replaces any older unsent HD map image frame with `chunks` and drains them at lowest priority
     /// so `cfg` and `pos` packets always preempt image chunks immediately.
     func sendImageFrame(_ chunks: [String]) async {
+        imgSentCount = 0
+        imgTotalCount = chunks.count
+        imgStartedAt = Date()
         queuedImgChunks = chunks
         _ = await drainLiveQueue()
     }
@@ -468,11 +476,20 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                 if code != 0 && code != 207 { ok = false; break }
             } else if !queuedImgChunks.isEmpty {
                 let chunk = queuedImgChunks.removeFirst()
+                let isDbg = chunk.hasPrefix("{\"t\":\"dbg\"")
                 let code = await sendOne(chunk)
                 if code != 0 && code != 207 {
                     queuedImgChunks.removeAll()
+                    // Try to tell the watch where the frame stopped (kept for the next drain).
+                    if !isDbg { queuedImgChunks = [dbgMessage("TX FAIL c\(code) \(imgSentCount)/\(imgTotalCount)")] }
+                    diag("img send failed code \(code) after \(imgSentCount)/\(imgTotalCount)")
                     ok = false
                     break
+                }
+                if !isDbg { imgSentCount += 1 }
+                if queuedImgChunks.isEmpty && !isDbg {
+                    let ms = Int(Date().timeIntervalSince(imgStartedAt) * 1000)
+                    queuedImgChunks = [dbgMessage("TX\(imgSentCount) \(ms)ms")]
                 }
                 // Brief 25 ms pacing between BLE image chunks so LiteOS-M parses & GCs cleanly.
                 if !queuedImgChunks.isEmpty {
