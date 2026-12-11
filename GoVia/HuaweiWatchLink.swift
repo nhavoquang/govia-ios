@@ -494,7 +494,9 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                 if code != 0 && code != 207 { ok = false; break }
             } else if !queuedImgChunks.isEmpty {
                 let chunk = queuedImgChunks.removeFirst()
-                let isDbg = chunk.hasPrefix("{\"t\":\"dbg\"")
+                // Notes travel in the same queue as the tile pieces but are not part of a tile.
+                let isPic = chunk.hasPrefix("{\"t\":\"pic\"")
+                let isDbg = isPic || chunk.hasPrefix("{\"t\":\"dbg\"")
                 var code: Int
                 if imgWindow > 1 && !imgOneAtATime && !isDbg {
                     // Send up to `imgWindow` pieces at once; the watch places each by its offset, so order does not matter.
@@ -521,6 +523,8 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                 }
                 if code != 0 && code != 207 {
                     queuedImgChunks.removeAll()
+                    // Without this note the watch would never show the picture it already has: keep it for the next drain.
+                    if isPic { queuedImgChunks = [chunk] }
                     // Try to tell the watch where the frame stopped (kept for the next drain).
                     if !isDbg { queuedImgChunks = [dbgMessage("\(imgModeTag) TXFAIL c\(code) \(imgSentCount)/\(imgTotalCount)")] }
                     imgFrameFailed = true
@@ -542,6 +546,44 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
             }
         }
         return ok
+    }
+
+    // MARK: Big pictures (sent as files)
+
+    /// True while a file is on its way: one file at a time.
+    private(set) var fileBusy = false
+
+    /// Sends a file to the watch app's own folder. Returns 207 when the watch confirmed it.
+    func sendFile(_ data: Data, name: String) async -> Int {
+        guard canUse, isAuthorized, watchName != nil, !fileBusy else { return -3 }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        // Must stay readable while the phone is locked.
+        guard (try? data.write(to: url, options: [.atomic, .noFileProtection])) != nil else { return -4 }
+        fileBusy = true
+        defer { fileBusy = false }
+        let code = await bridgeCall(timeout: 40, fallback: WatchStatus.timeout) { done in
+            GoViaWearBridge.sendFile(path: url.path, name: name,
+                                     srcPkg: WearEngineConfig.phonePackage,
+                                     srcFp: WearEngineConfig.phoneFingerprint,
+                                     destPkg: WearEngineConfig.watchPackage,
+                                     destFp: watchFingerprint,
+                                     onProgress: { _ in },
+                                     completion: { code in done(code) })
+        }
+        if code == WatchStatus.timeout {
+            GoViaWearBridge.cancelFile(path: url.path, name: name,
+                                       srcPkg: WearEngineConfig.phonePackage,
+                                       srcFp: WearEngineConfig.phoneFingerprint,
+                                       destPkg: WearEngineConfig.watchPackage,
+                                       destFp: watchFingerprint)
+        }
+        return code
+    }
+
+    /// Queues a short message that newer position packets must not replace. Keeps the order.
+    func sendNote(_ message: String) async {
+        queuedImgChunks.append(message)
+        _ = await drainLiveQueue()
     }
 
     static var openHint: String { L(". Giữ GoVia mở ở màn hình chính trên đồng hồ rồi gửi lại.", ". Keep GoVia open on its home screen on the watch and send again.") }

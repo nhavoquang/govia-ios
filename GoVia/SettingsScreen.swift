@@ -401,7 +401,7 @@ private struct GameMode25DSection: View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) {
-                    IconTile(symbol: settings.hdImageMode ? "map.fill" : "car.rear.road.lane", color: Theme.teal)
+                    IconTile(symbol: settings.hdImageMode || settings.bigPictureMode ? "map.fill" : "car.rear.road.lane", color: Theme.teal)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L("Chế độ bản đồ đồng hồ", "Watch Map Mode"))
                             .font(.body.weight(.semibold))
@@ -434,7 +434,7 @@ private struct GameMode25DSection: View {
                     }
                 }
 
-                if settings.hdImageMode {
+                if settings.hdImageMode || settings.bigPictureMode {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(L("Loại bản đồ HD", "HD Map Style"))
                             .font(.subheadline.weight(.semibold))
@@ -450,6 +450,23 @@ private struct GameMode25DSection: View {
                             }
                         }
 
+                        if settings.bigPictureMode {
+                            Text(L("Định dạng file ảnh (tạm thời)", "Picture file format (temporary)"))
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.top, 4)
+                            Picker("", selection: $settings.pictureFormat) {
+                                ForEach(0..<WatchPictureRenderer.formats.count, id: \.self) { i in
+                                    Text(WatchPictureRenderer.formats[i].label).tag(i)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .onChange(of: settings.pictureFormat) { _ in nav.syncWatchSettingsNow() }
+                        }
+                    }
+                }
+
+                if settings.hdImageMode {
+                    VStack(alignment: .leading, spacing: 8) {
                         Text(L("Chi tiết bản đồ", "Map Details"))
                             .font(.subheadline.weight(.semibold))
                             .padding(.top, 4)
@@ -501,6 +518,8 @@ private struct GameMode25DSection: View {
             return L("Đường cong phối cảnh 2.5D mượt mà & tiết kiệm pin AMOLED (Mặc định)", "Smooth curved 2.5D view & AMOLED battery savings (Default)")
         case .hdImage2D:
             return L("iPhone dựng ảnh bản đồ HD gửi sang đồng hồ — chọn \"Tối đơn giản\" để nhẹ & nhanh nhất", "iPhone streams HD map images — choose \"Simple Dark\" for fastest updates")
+        case .bigPicture:
+            return L("Thử nghiệm: gửi nguyên một ảnh lớn có tên đường, kéo được bằng ngón tay", "Experimental: one large picture with street names that you can drag")
         }
     }
 }

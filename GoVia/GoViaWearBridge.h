@@ -54,6 +54,27 @@ NS_ASSUME_NONNULL_BEGIN
       completion:(void (^)(NSInteger code))completion
     NS_SWIFT_NAME(send(text:srcPkg:srcFp:destPkg:destFp:completion:));
 
+/// Sends a file; the watch stores it as internal://app/<name>. Completion is called once, with 207 when the watch has it.
+/// `onProgress` gets 0-100.
++ (void)sendFileAtPath:(NSString *)path
+                  name:(NSString *)name
+                srcPkg:(NSString *)srcPkg
+                 srcFp:(NSString *)srcFp
+               destPkg:(NSString *)destPkg
+                destFp:(NSString *)destFp
+            onProgress:(void (^)(NSInteger percent))onProgress
+            completion:(void (^)(NSInteger code))completion
+    NS_SWIFT_NAME(sendFile(path:name:srcPkg:srcFp:destPkg:destFp:onProgress:completion:));
+
+/// Asks the watch to drop a file transfer that is still running.
++ (void)cancelFileAtPath:(NSString *)path
+                    name:(NSString *)name
+                  srcPkg:(NSString *)srcPkg
+                   srcFp:(NSString *)srcFp
+                 destPkg:(NSString *)destPkg
+                  destFp:(NSString *)destFp
+    NS_SWIFT_NAME(cancelFile(path:name:srcPkg:srcFp:destPkg:destFp:));
+
 /// Receives text messages from the watch app.
 + (void)registerReceiverSrcPkg:(NSString *)srcPkg
                          srcFp:(NSString *)srcFp

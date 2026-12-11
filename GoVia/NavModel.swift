@@ -122,6 +122,16 @@ final class NavModel: ObservableObject {
     private var lastImgHeading: Double = -999
     private var lastImgOffState: Int = -1
     private var imgRenderTask: Task<Void, Never>?
+    /// "Ảnh lớn" mode: what was sent for this route, the last picture sent while off the route, and the send in progress.
+    private var picPlan: WatchPicturePlan?
+    private var picOff: (at: CLLocation, heading: Double)?
+    private var picTask: Task<Void, Never>?
+    /// Goes up whenever older pictures stop being valid (new route, changed settings).
+    private var picSession = 0
+    private var picNumber = UserDefaults.standard.integer(forKey: "watch.picNumber")
+    /// Measured time to draw and send one picture.
+    private var picTransferS = 5.0
+    private var picRetryAt = Date.distantPast
     private var imgRouteIdx = 0
     private var imgRouteCount = 0
 
@@ -588,7 +598,7 @@ final class NavModel: ObservableObject {
         // Send `vp` independently (~150 m moved) centered on `snappedCoord` (never raw jittery GPS),
         // or when `grey` overlay changes. Skipped in HD Map Image mode (iPhone streams JPEG frames instead).
         let greyChanged = currentGreyZ != sentGreyZ
-        if !watchSettings.hdImageMode, let origin = watchRoute?.origin {
+        if !watchSettings.hdImageMode, !watchSettings.bigPictureMode, let origin = watchRoute?.origin {
             let needVp = !lastFeatures.roads.isEmpty &&
                 (force || lastViewportCenter == nil || location.distance(from: lastViewportCenter!) >= 150)
             if needVp {
@@ -730,6 +740,13 @@ final class NavModel: ObservableObject {
             }
         }
 
+        if watchSettings.bigPictureMode {
+            let onRoute = offState == 0 && snappedTraveledM != nil
+            let heading = speedKmh >= 7 && location.course >= 0 ? location.course : (lockedHeading.map(Double.init) ?? snappedHeadingDeg ?? 0)
+            sendPictureIfNeeded(location: location, traveled: onRoute ? snappedTraveledM.map(Double.init) : nil,
+                                speed: max(0, location.speed), heading: heading)
+        }
+
         if triggerRerouteNow {
             previousRouteCoords = route?.coordinates ?? []
             pendingRerouteClassification = true
@@ -737,6 +754,116 @@ final class NavModel: ObservableObject {
             sendStatus = L("Đang tìm đường mới...", "Finding a new route...")
             recalculate(from: location, thenSend: true, heading: heading, isReroute: true)
         }
+    }
+
+    /// "Ảnh lớn" mode: sends the next big picture when the watch needs one. The watch holds the picture in use and the
+    /// one after it, so after a turn it can switch at once instead of waiting for a transfer.
+    private func sendPictureIfNeeded(location: CLLocation, traveled: Double?, speed: Double, heading: Double) {
+        // `lastImgCoord` is cleared on a new route and on changed settings.
+        if lastImgCoord == nil {
+            lastImgCoord = location.coordinate
+            picPlan = nil
+            picOff = nil
+            picSession += 1
+            picRetryAt = .distantPast
+        }
+        guard picTask == nil, !watchLink.fileBusy, Date() >= picRetryAt else { return }
+        let screen = WatchMapSnapshotter.screenSize(round: watchSettings.faceShape == .round)
+        let geometry = WatchPicturePlan.Geometry(screenWidth: screen.w, screenHeight: screen.h,
+                                                 visibleHeightM: WatchMapSnapshotter.visibleHeightM(watchSettings.zoom))
+        let m = WatchTileGrid.metersPerDegree
+        let center: CLLocationCoordinate2D
+        let pictureHeading: Double
+        let start: Double
+        if let traveled, let wRoute = watchRoute {
+            let lonM = max(10_000.0, cos(wRoute.origin.latitude * .pi / 180) * m)
+            if picPlan == nil { picPlan = Self.picturePlan(for: wRoute, geometry: geometry) }
+            picOff = nil
+            guard let p = picPlan?.next(traveled: traveled, speed: speed, transferS: picTransferS) else { return }
+            center = CLLocationCoordinate2D(latitude: wRoute.origin.latitude + p.center.y / m,
+                                            longitude: wRoute.origin.longitude + p.center.x / lonM)
+            pictureHeading = p.headingDeg
+            start = p.start
+        } else {
+            // Off the route there is nothing to plan ahead: follow the rider.
+            picPlan = nil
+            if let old = picOff, location.distance(from: old.at) < 100 * geometry.metersPerPixel,
+               WatchPicturePlan.difference(old.heading, heading) < 45 { return }
+            picOff = (at: location, heading: heading)
+            let ahead = geometry.centerAhead * geometry.metersPerPixel, rad = heading * .pi / 180
+            let here = location.coordinate
+            center = CLLocationCoordinate2D(latitude: here.latitude + cos(rad) * ahead / m,
+                                            longitude: here.longitude + sin(rad) * ahead / (cos(here.latitude * .pi / 180) * m))
+            pictureHeading = heading
+            start = -1
+        }
+
+        picNumber += 1
+        UserDefaults.standard.set(picNumber, forKey: "watch.picNumber")
+        let number = picNumber, session = picSession
+        let format = WatchPictureRenderer.format(watchSettings.pictureFormat)
+        // The watch deletes a picture when it is done with it, so eight names are enough.
+        let name = "p\(number % 8).\(format.ext)"
+        let style = watchSettings.hdMapStyle
+        let coords = route?.coordinates ?? []
+        picTask = Task { [weak self] in
+            defer { self?.picTask = nil }
+            let began = Date()
+            let picture = await WatchPictureRenderer.render(
+                center: center, headingDeg: pictureHeading, metersPerPixel: geometry.metersPerPixel,
+                width: geometry.width, height: geometry.height, format: format, style: style, route: coords)
+            guard let self, session == self.picSession, self.lastImgCoord != nil, self.activeWatchRouteId != nil else { return }
+            guard let picture else {
+                await self.pictureFailed(number, session: session, why: "no map data")
+                return
+            }
+            let drawnMs = Int(Date().timeIntervalSince(began) * 1000)
+            let place = String(format: "\"c\":[%.6f,%.6f],\"h\":%d,\"q\":%d", center.latitude, center.longitude,
+                               Int(pictureHeading.rounded()) % 360, Int((geometry.metersPerPixel * 1000).rounded()))
+            let size = "\"w\":\(picture.width * format.scale),\"x\":\(picture.height * format.scale),\"b\":\(picture.data.count)"
+            func note(ready: Int) -> String {
+                "{\"t\":\"pic\",\"id\":\(number),\"f\":\"\(name)\",\"ok\":\(ready),\(place),\(size),\"s\":\(Int(start))}"
+            }
+            await self.watchLink.sendNote(note(ready: 0))
+            let sendBegan = Date()
+            let code = await self.watchLink.sendFile(picture.data, name: name)
+            let sentMs = Int(Date().timeIntervalSince(sendBegan) * 1000)
+            guard code == 207 else {
+                await self.pictureFailed(number, session: session, why: "FILE c\(code) \(sentMs)ms")
+                return
+            }
+            // A new route or setting came in meanwhile: this picture is no longer wanted.
+            guard session == self.picSession, self.lastImgCoord != nil else { return }
+            self.picTransferS = min(15, 0.6 * self.picTransferS + 0.4 * Date().timeIntervalSince(began))
+            self.watchLink.diag("picture P\(number) \(format.label) \(picture.data.count) B, drawn \(drawnMs) ms, sent \(sentMs) ms")
+            await self.watchLink.sendNote(note(ready: 1))
+            await self.watchLink.sendNote("{\"t\":\"dbg\",\"m\":\"P\(number) \(picture.data.count / 1024)KB ve\(drawnMs) gui\(sentMs)ms\"}")
+        }
+    }
+
+    /// Plans the same picture again after a short pause and tells the watch's log why.
+    private func pictureFailed(_ number: Int, session: Int, why: String) async {
+        if session == picSession {
+            picPlan?.undo()
+            picOff = nil
+            picRetryAt = Date().addingTimeInterval(4)
+        }
+        watchLink.diag("picture P\(number) failed: \(why)")
+        await watchLink.sendNote("{\"t\":\"dbg\",\"m\":\"P\(number) \(why)\"}")
+    }
+
+    private static func picturePlan(for wRoute: WatchRoute, geometry: WatchPicturePlan.Geometry) -> WatchPicturePlan? {
+        guard wRoute.route.count >= 2 else { return nil }
+        // `cum` keeps the route's own measure (110 540 m per degree), which the position packets use too.
+        var cum = [0.0]
+        for i in 1..<wRoute.route.count {
+            cum.append(cum[i - 1] + hypot(Double(wRoute.route[i][0] - wRoute.route[i - 1][0]),
+                                          Double(wRoute.route[i][1] - wRoute.route[i - 1][1])))
+        }
+        let line = wRoute.route.map {
+            WatchPicturePlan.Point(x: Double($0[0]), y: Double($0[1]) * WatchTileGrid.metersPerDegree / 110_540)
+        }
+        return WatchPicturePlan(line: line, cum: cum, geometry: geometry)
     }
 
     /// Updates live iPhone HUD metrics (speed, speed limit, next 2 turns, ETA, and upcoming traffic light / camera / zone alert).
