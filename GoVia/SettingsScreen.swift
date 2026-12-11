@@ -401,7 +401,7 @@ private struct GameMode25DSection: View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) {
-                    IconTile(symbol: settings.bigPictureMode ? "map.fill" : "car.rear.road.lane", color: Theme.teal)
+                    IconTile(symbol: settings.textOnly ? "textformat" : settings.bigPictureMode ? "map.fill" : "car.rear.road.lane", color: Theme.teal)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L("Chế độ bản đồ đồng hồ", "Watch Map Mode"))
                             .font(.body.weight(.semibold))
@@ -412,7 +412,7 @@ private struct GameMode25DSection: View {
                 }
                 Picker(L("Chế độ bản đồ đồng hồ", "Watch Map Mode"), selection: $settings.watchViewMode) {
                     ForEach(WatchSettings.WatchViewMode.allCases) { mode in
-                        Text(mode.label).tag(mode)
+                        Text(settings.label(of: mode)).tag(mode)
                     }
                 }
                 .labelsHidden()

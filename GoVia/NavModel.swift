@@ -171,6 +171,7 @@ final class NavModel: ObservableObject {
     func appActive(_ active: Bool) { watchLink.setActive(active) }
 
     init() {
+        watchLink.onWatch = { [weak self] name in self?.watchSettings.watchFound(named: name) }
         watchLink.onMessage = { [weak self] text in
             self?.handleWatchMessage(text)
         }
@@ -798,13 +799,13 @@ final class NavModel: ObservableObject {
     }
 
     private func pictureGeometry(wide: Bool) -> WatchPicturePlan.Geometry {
-        let screen = WatchMapSnapshotter.screenSize(round: watchSettings.faceShape == .round)
+        let screen = WatchMapSnapshotter.screenSize(round: watchSettings.watchShape == .round)
         return WatchPicturePlan.Geometry(screenWidth: screen.w, screenHeight: screen.h,
                                          visibleHeightM: WatchMapSnapshotter.visibleHeightM(wide ? .medium : watchSettings.zoom))
     }
 
     private func firstGeometry(wide: Bool) -> WatchPicturePlan.Geometry {
-        let screen = WatchMapSnapshotter.screenSize(round: watchSettings.faceShape == .round)
+        let screen = WatchMapSnapshotter.screenSize(round: watchSettings.watchShape == .round)
         return .first(screenWidth: screen.w, screenHeight: screen.h,
                       visibleHeightM: WatchMapSnapshotter.visibleHeightM(wide ? .medium : watchSettings.zoom))
     }
@@ -879,7 +880,7 @@ final class NavModel: ObservableObject {
 
     /// A picture fits only the route and the settings it was drawn with.
     private var earlyKey: String {
-        "\(routeVersion)|\(watchSettings.hdMapStyle.rawValue)|\(watchSettings.zoom.rawValue)|\(watchSettings.faceShape.rawValue)|\(watchSettings.wristOffsetDeg)"
+        "\(routeVersion)|\(watchSettings.hdMapStyle.rawValue)|\(watchSettings.zoom.rawValue)|\(watchSettings.watchShape.rawValue)|\(watchSettings.wristOffsetDeg)"
     }
 
     /// Where along `plan` the rider is now; 0 when they are elsewhere.

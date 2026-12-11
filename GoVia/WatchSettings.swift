@@ -28,6 +28,14 @@ final class WatchSettings: ObservableObject {
         case rectangle, round
         var id: String { rawValue }
         var label: String { self == .rectangle ? L("Mặt vuông", "Square face") : L("Mặt tròn", "Round face") }
+
+        /// The shape of a Huawei watch by the name it has in Huawei Health ("HUAWEI WATCH GT 5-1A2"); nil for names not known.
+        static func of(watchNamed name: String) -> FaceShape? {
+            func has(_ pattern: String) -> Bool { name.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil }
+            if has("\\b(fit|band|watch d[0-9]?)\\b|\\bfit ?[0-9]") { return .rectangle }
+            if has("\\bgt\\b|\\bgt ?[0-9]|\\bultimate\\b|\\bwatch [3-9]\\b") { return .round }
+            return nil
+        }
     }
 
     enum RoadDetail: Int, CaseIterable, Identifiable {
@@ -98,6 +106,21 @@ final class WatchSettings: ObservableObject {
     @Published var hudExt1Round: CGPoint { didSet { save() } }
     @Published var hudExt2Round: CGPoint { didSet { save() } }
     @Published var faceShape: FaceShape { didSet { defaults.set(faceShape.rawValue, forKey: "watch.faceShape"); needsSync = true; defaults.set(true, forKey: "watch.needsSync") } }
+    /// Shape of the watch that is (or was last) connected, nil when its name does not tell. `faceShape` is only what the
+    /// layout editors show; what the watch gets follows `watchShape`.
+    @Published private(set) var connectedShape: FaceShape?
+    var watchShape: FaceShape { connectedShape ?? faceShape }
+
+    func watchFound(named name: String) {
+        let shape = FaceShape.of(watchNamed: name)
+        guard shape != connectedShape else { return }
+        connectedShape = shape
+        defaults.set(shape?.rawValue, forKey: "watch.connectedShape")
+        if let shape { faceShape = shape }
+        needsSync = true
+        defaults.set(true, forKey: "watch.needsSync")
+    }
+
     @Published var autoStart: Bool { didSet { save() } }
     @Published var vibrate: Bool { didSet { save() } }
     @Published var keepScreenOn: Bool { didSet { save() } }
@@ -121,7 +144,9 @@ final class WatchSettings: ObservableObject {
     static let vecDtTable = [0, 100, 150, 200, 280, 400]
     var gameMode25D: Bool { watchViewMode == .cockpit25D }
     /// The vector map does not work on round watches (GT) yet: they show the next turn as text and a sign.
-    var textOnly: Bool { watchViewMode == .vector2D && faceShape == .round }
+    var textOnly: Bool { watchViewMode == .vector2D && watchShape == .round }
+    /// Name of a mode as the connected watch shows it.
+    func label(of mode: WatchViewMode) -> String { mode == .vector2D && watchShape == .round ? "Text" : mode.label }
     /// Which of its pages the watch opens.
     var modeOnWatch: Int { textOnly ? 2 : watchViewMode.rawValue }
     /// One picture larger than the screen, sent as a file.
@@ -153,6 +178,7 @@ final class WatchSettings: ObservableObject {
         hudExt1Round = Self.point(defaults.array(forKey: "watch.hud.cam.round")) ?? CGPoint(x: 0.80, y: 0.28)
         hudExt2Round = Self.point(defaults.array(forKey: "watch.hud.sig.round")) ?? CGPoint(x: 0.80, y: 0.46)
         faceShape = FaceShape(rawValue: defaults.string(forKey: "watch.faceShape") ?? "") ?? .rectangle
+        connectedShape = FaceShape(rawValue: defaults.string(forKey: "watch.connectedShape") ?? "")
         autoStart = defaults.object(forKey: "watch.autoStart") as? Bool ?? true
         vibrate = defaults.object(forKey: "watch.vibrate") as? Bool ?? true
         keepScreenOn = defaults.object(forKey: "watch.keepScreenOn") as? Bool ?? true
@@ -250,10 +276,10 @@ final class WatchSettings: ObservableObject {
     var message: String {
         func permille(_ p: CGPoint) -> String { "[\(Int((p.x * 1000).rounded())),\(Int((p.y * 1000).rounded()))]" }
         func pm(_ v: CGFloat) -> Int { max(0, min(1000, Int((v * 1000).rounded()))) }
-        let trip = faceShape == .round ? hudTripRound : hudTripRect
-        let sl = faceShape == .round ? hudSlRound : hudSlRect
-        let e1 = faceShape == .round ? hudExt1Round : hudExt1Rect
-        let e2 = faceShape == .round ? hudExt2Round : hudExt2Rect
+        let trip = watchShape == .round ? hudTripRound : hudTripRect
+        let sl = watchShape == .round ? hudSlRound : hudSlRect
+        let e1 = watchShape == .round ? hudExt1Round : hudExt1Rect
+        let e2 = watchShape == .round ? hudExt2Round : hudExt2Rect
         let hud = "[\(pm(trip.x)),\(pm(trip.y)),\(pm(sl.x)),\(pm(sl.y)),\(pm(e1.x)),\(pm(e1.y)),\(pm(e2.x)),\(pm(e2.y))]"
         let isGT = roadDetail == .full
         // The same settings as the watch stores them (persist.js): its map page has no room for code that builds this.

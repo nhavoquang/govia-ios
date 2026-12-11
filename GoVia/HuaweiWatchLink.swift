@@ -173,7 +173,7 @@ private func bridgeCall<T>(timeout: Double, fallback: T, _ start: (@escaping (T)
 @MainActor
 final class HuaweiWatchLink: ObservableObject, WatchLink {
     @Published private(set) var statusText = L("Chưa kết nối đồng hồ", "Watch not connected")
-    @Published private(set) var watchName: String?
+    @Published private(set) var watchName: String? { didSet { if let watchName { onWatch?(watchName) } } }
     @Published private(set) var availableWatches: [String] = []
     @Published private(set) var isAuthorized: Bool
     @Published private(set) var isBusy = false
@@ -182,6 +182,8 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
 
     /// Called with each text message received from the watch (for example a reroute request).
     var onMessage: ((String) -> Void)?
+    /// Called with the watch's name each time it is found or chosen.
+    var onWatch: ((String) -> Void)?
 
     let config = WearEngineConfig.fromBundle()
     private var receiverRegistered = false
