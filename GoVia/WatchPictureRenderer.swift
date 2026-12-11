@@ -14,6 +14,10 @@ enum WatchPictureRenderer {
         var byteCount: Int { stream.reduce(0) { $0 + $1.count } }
     }
 
+    /// At 2 a picture took 4 to 6 s to arrive, and after a few of them the watch had no memory left to show the next.
+    static let fullScale = 3
+    static let quickScale = 6
+
     private struct Road { let cls: Int; let name: String; let pts: [CGPoint] }
 
     private struct Palette {
@@ -44,11 +48,11 @@ enum WatchPictureRenderer {
     }
 
     /// - Parameter metersPerPixel: metres per *screen* pixel. `width` and `height` are screen pixels too.
-    /// - Parameter scale: the picture has 1/`scale` of the screen's pixels and the watch enlarges it. 2 is the normal
-    ///   picture; 4 is a coarse one without street names that arrives in about a third of the time.
+    /// - Parameter scale: the picture has 1/`scale` of the screen's pixels and the watch enlarges it. `fullScale` is the
+    ///   normal picture; `quickScale` is a coarse one without street names that goes along with the route.
     static func render(center: CLLocationCoordinate2D, headingDeg: Double, metersPerPixel: Double,
                        width: Int, height: Int, style: WatchSettings.HDMapStyle,
-                       route: [CLLocationCoordinate2D], scale: Int = 2) async -> Output? {
+                       route: [CLLocationCoordinate2D], scale: Int = fullScale) async -> Output? {
         // Even numbers of pixels: the watch holds the picture as 2x2 equal pieces.
         let w = (width / scale + 1) / 2 * 2, h = (height / scale + 1) / 2 * 2
         let mpp = metersPerPixel * Double(scale)
@@ -108,7 +112,8 @@ enum WatchPictureRenderer {
             let widths: [CGFloat] = [4, 7, 11, 15]
             for cls in 0...3 {
                 cg.setStrokeColor((cls >= 2 ? colors.major : colors.minor).cgColor)
-                cg.setLineWidth(widths[cls] * unit)
+                // Thinner than a pixel, small streets of the coarse picture would turn into dots.
+                cg.setLineWidth(max(1.2, widths[cls] * unit))
                 for r in roads where r.cls == cls {
                     if let p = path(r.pts, closed: false) { cg.addPath(p); cg.strokePath() }
                 }
@@ -120,7 +125,7 @@ enum WatchPictureRenderer {
             }
             strokeRoute(colors.routeEdge, 15)
             strokeRoute(colors.route, 10)
-            if scale == 2 { drawNames(cg, roads: roads, size: size, unit: unit, colors: colors) }
+            if scale <= fullScale { drawNames(cg, roads: roads, size: size, unit: unit, colors: colors) }
         }
         guard let pixels = paletteNumbers(image, width: w, height: h, palette: colors.all) else { return nil }
         return Output(stream: WatchPicturePacker.pack(pixels, width: w, height: h), palette: colors.all,
@@ -139,7 +144,7 @@ enum WatchPictureRenderer {
     }
 
     private static func drawNames(_ cg: CGContext, roads: [Road], size: CGSize, unit: CGFloat, colors: Palette) {
-        let font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        let font = UIFont.systemFont(ofSize: 9, weight: .semibold)
         let fill: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: colors.text]
         // A negative stroke width fills and strokes: the outline behind the name.
         let halo: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: colors.halo,
@@ -160,7 +165,7 @@ enum WatchPictureRenderer {
         var taken: [(c: CGPoint, r: CGFloat)] = []
         var used: [String: [CGPoint]] = [:]
         var drawn = 0
-        for p in places where drawn < 14 {
+        for p in places where drawn < 10 {
             if let same = used[p.name], same.contains(where: { hypot($0.x - p.mid.x, $0.y - p.mid.y) < 320 * unit }) { continue }
             // The text as a row of circles: cheap to test against other rotated texts.
             let r = p.text.height / 2, dx = cos(p.angle), dy = sin(p.angle)

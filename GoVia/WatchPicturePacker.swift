@@ -82,10 +82,14 @@ enum WatchPicturePacker {
         return out
     }
 
-    /// The messages for one picture: first its place and colours, then the numbered pieces of the stream.
-    static func messages(id: Int, stream: [Data], palette: [Int], place: String) -> [String] {
+    /// The messages for one picture: its place and colours, the numbered pieces of the stream, and the place again,
+    /// because without it the pieces are useless. They may arrive in any order.
+    /// - Parameter fresh: pictures sent earlier are no longer wanted.
+    static func messages(id: Int, stream: [Data], palette: [Int], place: String, fresh: Bool) -> [String] {
         let colors = palette.map { String(format: "%06x", $0) }.joined()
-        return ["{\"t\":\"pic\",\"id\":\(id),\"n\":\(stream.count),\"v\":1,\"p\":\"\(colors)\",\(place)}"]
+        let head = "{\"t\":\"pic\",\"id\":\(id),\"n\":\(stream.count),\"v\":1,\(fresh ? "\"f\":1," : "")\"p\":\"\(colors)\",\(place)}"
+        return [head]
             + stream.enumerated().map { "{\"t\":\"pc\",\"id\":\(id),\"i\":\($0.offset),\"d\":\"\($0.element.base64EncodedString())\"}" }
+            + [head]
     }
 }

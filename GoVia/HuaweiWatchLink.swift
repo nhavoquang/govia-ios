@@ -477,7 +477,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         var ok = true
         while !isBusy {
             let head = queuedImgChunks.first ?? "{\"t\":\"dbg\""
-            let canBatch = imgWindow > 1 && !imgOneAtATime && !head.hasPrefix("{\"t\":\"dbg\"") && !head.hasPrefix("{\"t\":\"pic\"")
+            let canBatch = imgWindow > 1 && !imgOneAtATime && !head.hasPrefix("{\"t\":\"dbg\"")
             if let cfg = queuedCfg {
                 queuedCfg = nil
                 let code = await sendOne(cfg)
@@ -496,8 +496,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                 if code != 0 && code != 207 { ok = false; break }
             } else if !queuedImgChunks.isEmpty {
                 let chunk = queuedImgChunks.removeFirst()
-                // Notes travel in the same queue as the pieces but are not part of a picture. A `pic` message must
-                // arrive before its pieces, so it goes alone.
+                // Notes travel in the same queue as the pieces but are not part of a picture.
                 let isDbg = chunk.hasPrefix("{\"t\":\"dbg\"")
                 var code: Int
                 if canBatch {

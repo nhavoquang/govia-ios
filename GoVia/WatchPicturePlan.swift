@@ -26,8 +26,9 @@ struct WatchPicturePlan {
         static let arrowAt = 0.58
 
         init(screenWidth: Int, screenHeight: Int, visibleHeightM: Double) {
-            width = screenWidth + Int(2 * Self.sideMargin)
-            height = screenHeight + Int(Self.forwardRoom + Self.backRoom)
+            // Multiples of 12, so the 2x2 pieces have whole pixels at every scale the renderer uses.
+            width = (screenWidth + Int(2 * Self.sideMargin) + 6) / 12 * 12
+            height = (screenHeight + Int(Self.forwardRoom + Self.backRoom) + 6) / 12 * 12
             metersPerPixel = visibleHeightM / Double(screenHeight)
             let riderY = Double(screenHeight) * Self.arrowAt + Self.forwardRoom
             centerAhead = riderY - Double(height) / 2
@@ -46,8 +47,12 @@ struct WatchPicturePlan {
     /// Metres along the route at each point, in the same measure as the position packets.
     let cum: [Double]
     let geometry: Geometry
-    private(set) var last: Picture?
-    private(set) var beforeLast: Picture?
+    /// What the watch holds or is about to get: the picture in use, then those for the road ahead.
+    private(set) var sent: [Picture] = []
+    /// How many pictures the watch holds for the road ahead of the one in use.
+    static let ahead = 2
+    /// True when the picture `next` returned last starts a new series.
+    var isFirst: Bool { sent.count == 1 }
 
     /// Below this the picture's heading still fits (the watch turns the picture by the difference).
     private static let turnDeg = 35.0
@@ -108,21 +113,34 @@ struct WatchPicturePlan {
         return Picture(start: start, end: s, center: Point(x: p0.x + sin(rad) * ahead, y: p0.y + cos(rad) * ahead), headingDeg: h)
     }
 
-    /// The picture to send now, or nil when the watch already holds the one in use and the one after it.
+    /// The picture to send now, or nil when the watch already holds enough.
     /// - Parameter transferS: how long one picture takes to reach the watch.
     mutating func next(traveled s: Double, speed: Double, transferS: Double) -> Picture? {
         // Went back a long way (for example a restarted trip): start again.
-        if let first = beforeLast ?? last, s < first.start - 60 { last = nil; beforeLast = nil }
-        if let last, s < last.start || last.end >= total - 1 { return nil }
+        if let first = sent.first, s < first.start - 60 { sent = [] }
+        while sent.count > 1, sent[1].start <= s { sent.removeFirst() }
+        if let last = sent.last, last.end >= total - 1 { return nil }
+        if sent.filter({ $0.start > s }).count >= Self.ahead { return nil }
         let arrival = s + max(0, speed) * transferS
-        var pic = picture(from: max(0, min(last?.end ?? s, total)))
+        var pic = picture(from: max(0, min(sent.last?.end ?? s, total)))
         // Skip stretches the rider will have left before their picture arrives.
         while pic.end < arrival, pic.end < total - 1 { pic = picture(from: pic.end) }
-        beforeLast = last
-        last = pic
+        sent.append(pic)
         return pic
     }
 
     /// The last picture did not arrive: plan it again.
-    mutating func undo() { last = beforeLast; beforeLast = nil }
+    mutating func undo() { if !sent.isEmpty { sent.removeLast() } }
+
+    /// The place on the route closest to `p`, and how far away it is.
+    func nearest(to p: Point) -> (s: Double, distance: Double) {
+        var best = (s: 0.0, distance: Double.infinity)
+        for i in 1..<line.count {
+            let a = line[i - 1], dx = line[i].x - a.x, dy = line[i].y - a.y, l2 = dx * dx + dy * dy
+            let t = l2 > 0 ? min(max(((p.x - a.x) * dx + (p.y - a.y) * dy) / l2, 0), 1) : 0
+            let d = hypot(p.x - a.x - dx * t, p.y - a.y - dy * t)
+            if d < best.distance { best = (s: cum[i - 1] + (cum[i] - cum[i - 1]) * t, distance: d) }
+        }
+        return best
+    }
 }
