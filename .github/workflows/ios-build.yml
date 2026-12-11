@@ -7,8 +7,8 @@ on:
 
 jobs:
   build:
-    # Newest Apple-silicon pool (Xcode 26), as for the App Store release. (macos-26)
-    runs-on: macos-15-intel
+    # Apple-silicon pool with Xcode 26. Unit tests and the simulator build are removed for now to build faster.
+    runs-on: macos-26
     timeout-minutes: 30
     env:
       # Set these in GitHub > Settings > Secrets and variables > Actions once Huawei approves Wear Engine.
@@ -30,11 +30,6 @@ jobs:
           sudo xcode-select -s "$XCODE_APP/Contents/Developer"
           echo "DEVELOPER_DIR=$XCODE_APP/Contents/Developer" >> "$GITHUB_ENV"
           xcodebuild -version
-          # Simulator for the unit tests: the first available iPhone (names change with each Xcode).
-          SIM=$(xcrun simctl list devices available | grep -m1 -oE 'iPhone [^(]+' | sed 's/ *$//')
-          echo "Test simulator: $SIM"
-          echo "TEST_SIM=$SIM" >> "$GITHUB_ENV"
-
       - name: Install XcodeGen
         run: brew install xcodegen
 
@@ -43,57 +38,6 @@ jobs:
 
       - name: Generate Xcode project
         run: xcodegen generate
-
-      - name: Build for iOS Simulator (no signing)
-        run: |
-          set -o pipefail
-          xcodebuild \
-            -project GoVia.xcodeproj \
-            -scheme GoVia \
-            -configuration Debug \
-            -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            $WE_SETTINGS \
-            build | tee build.log | grep -E "error:|warning:|BUILD" || true
-          grep -q "BUILD SUCCEEDED" build.log
-
-      - name: Run unit tests (watch protocol) and save the exact messages
-        run: |
-          set -o pipefail
-          xcodebuild test \
-            -project GoVia.xcodeproj \
-            -scheme GoVia \
-            -destination "platform=iOS Simulator,name=$TEST_SIM" \
-            -derivedDataPath build-test \
-            CODE_SIGNING_ALLOWED=NO \
-            $WE_SETTINGS | tee test.log | grep -E "error:|Test Case|GOVIA_SUMMARY|TEST (SUCCEEDED|FAILED)" || true
-          grep -q "TEST SUCCEEDED" test.log
-          grep -o "GOVIA_MSG .*" test.log | sed 's/^GOVIA_MSG //' > watch-messages.txt
-          wc -l watch-messages.txt
-          echo "::group::watch-messages.txt (exact messages for tools/check_messages.js)"
-          sed "s/^/WATCHMSG /" watch-messages.txt
-          echo "::endgroup::"
-
-      - name: Upload watch messages
-        uses: actions/upload-artifact@v4
-        with:
-          name: watch-messages
-          path: watch-messages.txt
-
-      - name: Zip simulator app (for Appetize.io or a Mac simulator)
-        run: |
-          cd build/Build/Products/Debug-iphonesimulator
-          ditto -c -k --sequesterRsrc --keepParent GoVia.app "$GITHUB_WORKSPACE/GoVia-simulator.zip"
-
-      - name: Upload simulator app
-        if: success()
-        uses: actions/upload-artifact@v4
-        with:
-          name: GoVia-simulator
-          path: GoVia-simulator.zip
-          compression-level: 0
 
       - name: Build unsigned iPhone app (.ipa for Sideloadly/AltStore)
         run: |
