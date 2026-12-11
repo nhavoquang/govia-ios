@@ -912,7 +912,7 @@ final class NavModel: ObservableObject {
                                          visibleHeightM: WatchMapSnapshotter.visibleHeightM(wide ? .medium : watchSettings.zoom))
     }
 
-    private static func picturePlace(_ p: WatchPictureRenderer.Output, zoom: Int, center: CLLocationCoordinate2D, heading: Double,
+    private nonisolated static func picturePlace(_ p: WatchPictureRenderer.Output, zoom: Int, center: CLLocationCoordinate2D, heading: Double,
                                      geometry: WatchPicturePlan.Geometry, start: Double) -> String {
         String(format: "\"z\":%d,\"c\":[%.6f,%.6f],\"h\":%d,\"q\":%d,\"w\":%d,\"x\":%d,\"s\":%d",
                zoom, center.latitude, center.longitude, Int(heading.rounded()) % 360,
