@@ -4,9 +4,6 @@ import UIKit
 /// Draws one big map picture for the watch ("Ảnh lớn" mode): direction of travel up, street names along the roads and
 /// the route on top. CoreGraphics only, from OpenFreeMap vector data, so it also works while the phone is locked.
 enum WatchPictureRenderer {
-    /// The picture has 1/`scale` of the screen's pixels and the watch enlarges it.
-    private static let scale = 2
-
     struct Output {
         /// Packed pixels, one item per message, and the colours (0xRRGGBB) they refer to.
         let stream: [Data]
@@ -47,9 +44,11 @@ enum WatchPictureRenderer {
     }
 
     /// - Parameter metersPerPixel: metres per *screen* pixel. `width` and `height` are screen pixels too.
+    /// - Parameter scale: the picture has 1/`scale` of the screen's pixels and the watch enlarges it. 2 is the normal
+    ///   picture; 4 is a coarse one without street names that arrives in about a third of the time.
     static func render(center: CLLocationCoordinate2D, headingDeg: Double, metersPerPixel: Double,
                        width: Int, height: Int, style: WatchSettings.HDMapStyle,
-                       route: [CLLocationCoordinate2D]) async -> Output? {
+                       route: [CLLocationCoordinate2D], scale: Int = 2) async -> Output? {
         // Even numbers of pixels: the watch holds the picture as 2x2 equal pieces.
         let w = (width / scale + 1) / 2 * 2, h = (height / scale + 1) / 2 * 2
         let mpp = metersPerPixel * Double(scale)
@@ -121,7 +120,7 @@ enum WatchPictureRenderer {
             }
             strokeRoute(colors.routeEdge, 15)
             strokeRoute(colors.route, 10)
-            drawNames(cg, roads: roads, size: size, unit: unit, colors: colors)
+            if scale == 2 { drawNames(cg, roads: roads, size: size, unit: unit, colors: colors) }
         }
         guard let pixels = paletteNumbers(image, width: w, height: h, palette: colors.all) else { return nil }
         return Output(stream: WatchPicturePacker.pack(pixels, width: w, height: h), palette: colors.all,

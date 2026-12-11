@@ -128,6 +128,8 @@ final class NavModel: ObservableObject {
     private var picTask: Task<Void, Never>?
     /// Goes up whenever older pictures stop being valid (new route, changed settings).
     private var picSession = 0
+    /// The watch shows no picture yet: send a quick coarse one ahead of the full one.
+    private var picFirst = true
     private var picNumber = UserDefaults.standard.integer(forKey: "watch.picNumber")
     /// Measured time to draw and send one picture.
     private var picTransferS = 5.0
@@ -136,6 +138,12 @@ final class NavModel: ObservableObject {
     private var picWanted: (id: Int, messages: [Int])?
     /// Riding fast with the map zoomed in: pictures show more road, or they could not keep up.
     private var picWide = false
+    /// The watch's map page said it can take pictures. Anything sent before that is lost: the page is still opening.
+    private var picReady = false
+    /// That message can get lost, and watch versions before 1.0.62 never send it: start anyway at this time.
+    private var picFallbackAt = Date.distantFuture
+    /// When the picture on its way started to go out (nil = still being drawn).
+    private var picSendAt: Date?
     private var picRetryAt = Date.distantPast
     private var imgRouteIdx = 0
     private var imgRouteCount = 0
@@ -237,6 +245,16 @@ final class NavModel: ObservableObject {
             if let loc = lastLiveLocation ?? keepAlive.lastLocation {
                 streamWatchLocation(loc, force: true)
             }
+        case "rdy":
+            // The watch's map page has just opened and holds no picture. It repeats this until one arrives.
+            picReady = true
+            if picTask != nil {
+                // Still being drawn, or just sent: that one will do.
+                guard let sentAt = picSendAt, Date().timeIntervalSince(sentAt) > 2.5 else { return }
+            }
+            lastImgCoord = nil
+            watchLink.clearPendingImageChunks()
+            if let loc = lastLiveLocation ?? keepAlive.lastLocation { streamWatchLocation(loc, force: true) }
         case "pok":
             if let id = object["id"] as? Int { picAnswer = (id: id, ok: (object["e"] as? Int ?? 0) == 0) }
         case "pre":
@@ -774,6 +792,7 @@ final class NavModel: ObservableObject {
             picPlan = nil
             picOff = nil
             picSession += 1
+            picFirst = true
             picRetryAt = .distantPast
         }
         guard picTask == nil, Date() >= picRetryAt else { return }
@@ -813,13 +832,20 @@ final class NavModel: ObservableObject {
             start = -1
         }
 
-        picNumber += 1
-        UserDefaults.standard.set(picNumber, forKey: "watch.picNumber")
-        let number = picNumber, session = picSession
+        let firstNumber = nextPictureNumber(), session = picSession
         let style = watchSettings.hdMapStyle
         let coords = route?.coordinates ?? []
+        let first = picFirst
+        picSendAt = nil
         picTask = Task { [weak self] in
             defer { self?.picTask = nil }
+            var number = firstNumber
+            var sketch: WatchPictureRenderer.Output?
+            if first {
+                sketch = await WatchPictureRenderer.render(
+                    center: center, headingDeg: pictureHeading, metersPerPixel: geometry.metersPerPixel,
+                    width: geometry.width, height: geometry.height, style: style, route: coords, scale: 4)
+            }
             let began = Date()
             let picture = await WatchPictureRenderer.render(
                 center: center, headingDeg: pictureHeading, metersPerPixel: geometry.metersPerPixel,
@@ -830,12 +856,38 @@ final class NavModel: ObservableObject {
                 return
             }
             let drawnMs = Int(Date().timeIntervalSince(began) * 1000)
-            let place = String(format: "\"c\":[%.6f,%.6f],\"h\":%d,\"q\":%d,\"w\":%d,\"x\":%d,\"s\":%d",
-                               center.latitude, center.longitude, Int(pictureHeading.rounded()) % 360,
-                               Int((geometry.metersPerPixel * 1000).rounded()), picture.width, picture.height, Int(start))
-            let messages = WatchPicturePacker.messages(id: number, stream: picture.stream, palette: picture.palette, place: place)
+            // Drawn while the watch was still opening its map page.
+            let waitBegan = Date()
+            while !self.picReady, Date() < self.picFallbackAt, session == self.picSession, self.lastImgCoord != nil {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard session == self.picSession, self.lastImgCoord != nil else { return }
+            if Date().timeIntervalSince(waitBegan) > 10 {
+                // The rider may have moved on: draw it again for where they are now.
+                self.lastImgCoord = nil
+                return
+            }
+            func place(_ p: WatchPictureRenderer.Output, _ zoom: Int) -> String {
+                String(format: "\"z\":%d,\"c\":[%.6f,%.6f],\"h\":%d,\"q\":%d,\"w\":%d,\"x\":%d,\"s\":%d",
+                       zoom, center.latitude, center.longitude, Int(pictureHeading.rounded()) % 360,
+                       Int((geometry.metersPerPixel * 1000).rounded()), p.width, p.height, Int(start))
+            }
+            if let sketch {
+                let quick = WatchPicturePacker.messages(id: number, stream: sketch.stream, palette: sketch.palette, place: place(sketch, 4))
+                let sent = await self.deliverPicture(number, quick, session: session)
+                guard session == self.picSession, self.lastImgCoord != nil else { return }
+                // Refused: the map page is not open yet. Try again soon.
+                guard sent || self.picAnswer != nil else {
+                    await self.pictureFailed(number, session: session, why: "QUICK")
+                    return
+                }
+                self.picFirst = !sent
+                self.watchLink.diag("quick picture P\(number) \(sketch.byteCount) B in \(quick.count) messages")
+                number = self.nextPictureNumber()
+            }
+            let messages = WatchPicturePacker.messages(id: number, stream: picture.stream, palette: picture.palette, place: place(picture, 2))
             let sendBegan = Date()
-            let sent = await self.deliverPicture(number, messages)
+            let sent = await self.deliverPicture(number, messages, session: session)
             let sentMs = Int(Date().timeIntervalSince(sendBegan) * 1000)
             // A new route or setting came in meanwhile: this picture is no longer wanted.
             guard session == self.picSession, self.lastImgCoord != nil else { return }
@@ -843,31 +895,42 @@ final class NavModel: ObservableObject {
                 await self.pictureFailed(number, session: session, why: "SEND \(sentMs)ms")
                 return
             }
-            self.picTransferS = min(15, 0.6 * self.picTransferS + 0.4 * Date().timeIntervalSince(began))
+            self.picFirst = false
+            self.picTransferS = min(15, 0.6 * self.picTransferS + 0.4 * (Double(drawnMs + sentMs) / 1000))
             self.watchLink.diag("picture P\(number) \(picture.byteCount) B in \(messages.count) messages, drawn \(drawnMs) ms, sent \(sentMs) ms")
         }
     }
 
-    /// Sends a picture and waits until the watch says it shows it: it unpacks more slowly than messages arrive, and a
-    /// message can get lost. The next picture may only start after that.
-    private func deliverPicture(_ number: Int, _ messages: [String]) async -> Bool {
+    /// Goes up for ever, so the watch can tell a new picture from a late message of an old one.
+    private func nextPictureNumber() -> Int {
+        picNumber += 1
+        UserDefaults.standard.set(picNumber, forKey: "watch.picNumber")
+        return picNumber
+    }
+
+    /// Sends a picture and gives the watch time to say that it shows it or what it misses: it unpacks more slowly than
+    /// messages arrive. Its answer often gets lost (206 while the iPhone is sending), and every message was confirmed
+    /// as delivered, so silence counts as shown.
+    private func deliverPicture(_ number: Int, _ messages: [String], session: Int) async -> Bool {
+        picSendAt = Date()
         picAnswer = nil
         picWanted = nil
         guard await watchLink.sendPicture(messages, tag: "P\(number)") else { return false }
-        let deadline = Date().addingTimeInterval(15)
+        var deadline = Date().addingTimeInterval(1.5)
         // `lastImgCoord` is nil once a new route or setting makes this picture useless.
-        while Date() < deadline, lastImgCoord != nil {
+        while Date() < deadline, lastImgCoord != nil, session == picSession {
             if let answer = picAnswer, answer.id == number { return answer.ok }
             if let wanted = picWanted, wanted.id == number {
                 picWanted = nil
-                // Piece 0 is the second message.
-                let again = wanted.messages.filter { $0 >= 0 && $0 + 1 < messages.count }.map { messages[$0 + 1] }
+                // Piece 0 is the second message; -1 asks for the first one.
+                let again = wanted.messages.filter { $0 >= -1 && $0 + 1 < messages.count }.map { messages[$0 + 1] }
                 watchLink.diag("picture P\(number): the watch asks for \(again.count) messages again")
                 if !again.isEmpty, !(await watchLink.sendPicture(again, tag: "P\(number)+")) { return false }
+                deadline = Date().addingTimeInterval(3.5)
             }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        return false
+        return lastImgCoord != nil && session == picSession
     }
 
     /// Plans the same picture again after a short pause and tells the watch's log why.
@@ -875,7 +938,7 @@ final class NavModel: ObservableObject {
         if session == picSession {
             picPlan?.undo()
             picOff = nil
-            picRetryAt = Date().addingTimeInterval(4)
+            picRetryAt = Date().addingTimeInterval(picFirst ? 1 : 4)
         }
         watchLink.diag("picture P\(number) failed: \(why)")
         await watchLink.sendNote("{\"t\":\"dbg\",\"m\":\"P\(number) \(why)\"}")
@@ -1199,6 +1262,10 @@ final class NavModel: ObservableObject {
 
         // The route alone is enough to navigate: allow sending right away,
         // then add the surrounding roads for the watch map when Overpass answers.
+        if watchSettings.bigPictureMode, let start = result.coordinates.first {
+            // Have the street data for the first picture at hand before the user taps Send.
+            Task { _ = await RoadsService.areaFeatures(center: start, halfMeters: 450) }
+        }
         let name = destinationName
         func pack(_ features: MapFeatures) -> WatchRoute? {
             var packed = WatchPacker.build(route: result, features: features)
@@ -1362,6 +1429,9 @@ final class NavModel: ObservableObject {
         func count(_ kind: String) -> Int { messages.filter { $0.hasPrefix("{\"t\":\"" + kind + "\"") }.count }
         watchLink.diag("packets total \(messages.count) roads \(count("roads")) water \(count("water")) names \(count("names"))")
         isSending = true
+        // The watch opens its map page again for this route and says when it is ready.
+        picReady = false
+        picFallbackAt = .distantFuture
         // Cancel any in-flight HD map snapshot or queued BLE image chunks BEFORE sending the new route/reroute.
         imgRenderTask?.cancel()
         imgRenderTask = nil
@@ -1379,6 +1449,7 @@ final class NavModel: ObservableObject {
                     if report.sent > 0 { watchSettings.markSynced() }
                     if report.routeDelivered {
                         activeWatchRouteId = routeId
+                        if !picReady { picFallbackAt = Date().addingTimeInterval(2.5) }
                         lastViewportCenter = nil
                         lastImgCoord = nil
                         lastImgSentAt = .distantPast

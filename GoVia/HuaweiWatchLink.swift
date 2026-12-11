@@ -476,13 +476,15 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         defer { liveBusy = false }
         var ok = true
         while !isBusy {
+            let head = queuedImgChunks.first ?? "{\"t\":\"dbg\""
+            let canBatch = imgWindow > 1 && !imgOneAtATime && !head.hasPrefix("{\"t\":\"dbg\"") && !head.hasPrefix("{\"t\":\"pic\"")
             if let cfg = queuedCfg {
                 queuedCfg = nil
                 let code = await sendOne(cfg)
                 if code != 0 && code != 207 { ok = false; break }
-            } else if let pos = queuedPos, queuedImgChunks.isEmpty || Date().timeIntervalSince(lastPosTxAt) >= 1.6 {
-                // While image pieces are waiting, send a position packet at most every 1.6 s: each packet costs one
-                // full acknowledgement round trip that the picture would otherwise use.
+            } else if let pos = queuedPos, queuedImgChunks.isEmpty || (!canBatch && Date().timeIntervalSince(lastPosTxAt) >= 1.6) {
+                // While image pieces are waiting, positions travel along with a batch of them. On their own they go at
+                // most every 1.6 s: each packet costs one full acknowledgement round trip.
                 queuedPos = nil
                 lastPosTxAt = Date()
                 if !queuedImgChunks.isEmpty { posDuringImg += 1 }
@@ -496,17 +498,23 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                 let chunk = queuedImgChunks.removeFirst()
                 // Notes travel in the same queue as the pieces but are not part of a picture. A `pic` message must
                 // arrive before its pieces, so it goes alone.
-                let isPic = chunk.hasPrefix("{\"t\":\"pic\"")
                 let isDbg = chunk.hasPrefix("{\"t\":\"dbg\"")
                 var code: Int
-                if imgWindow > 1 && !imgOneAtATime && !isDbg && !isPic {
+                if canBatch {
                     // Send up to `imgWindow` pieces at once; the watch places each by its offset, so order does not matter.
                     var batch = [chunk]
                     while batch.count < imgWindow, let nx = queuedImgChunks.first, !nx.hasPrefix("{\"t\":\"dbg\"") {
                         batch.append(queuedImgChunks.removeFirst())
                     }
                     code = 0
+                    let pos = queuedPos
+                    if pos != nil {
+                        queuedPos = nil
+                        lastPosTxAt = Date()
+                        posDuringImg += 1
+                    }
                     let refused = await withTaskGroup(of: (String, Int).self) { group -> [String] in
+                        if let pos { group.addTask { @MainActor in _ = await self.sendOne(pos); return (pos, 0) } }
                         for m in batch { group.addTask { @MainActor in (m, await self.sendOne(m)) } }
                         var r: [String] = []
                         for await (m, c) in group where c != 0 && c != 207 { r.append(m) }
@@ -555,6 +563,8 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         let began = Date()
         imgPacingNs = 0
         imgWindow = 4
+        // One refusal slows down only the picture it happened in.
+        imgOneAtATime = false
         imgModeTag = tag
         await sendImageFrame(messages)
         // Another drain may be doing the work, or the watch may be out of reach for a moment.

@@ -19,7 +19,7 @@ struct WatchPicturePlan {
 
         static let sideMargin = 76.0
         /// The picture can slide this far forward ...
-        static let forwardRoom = 150.0
+        static let forwardRoom = 190.0
         /// ... and this far back.
         static let backRoom = 30.0
         /// The watch arrow sits at 58 % of the screen height.
