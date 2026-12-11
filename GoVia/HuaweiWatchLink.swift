@@ -202,8 +202,12 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     var imgWindow = 1
     /// Set when a group of image messages was refused but sending them one by one worked: no more groups after that.
     private var imgOneAtATime = false
+    /// Picture messages without a confirmation. They may well have arrived: the watch is asked afterwards.
+    private var imgTimeouts = 0
     /// true when the last image frame was dropped because a message failed.
     var imgFrameFailed = false
+    /// How the latest picture went out, for the watch's log.
+    private(set) var sentNote = ""
     /// Position packets sent while an image frame was in progress (shown in the TX stat), and when the last one left.
     private var posDuringImg = 0
     private var lastPosTxAt = Date.distantPast
@@ -275,9 +279,12 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         }
     }
 
+    /// Also lets the watch finish what it is saying.
     private func waitForCheck() async {
         let deadline = Date().addingTimeInterval(10)
         while checking, Date() < deadline { try? await Task.sleep(nanoseconds: 50_000_000) }
+        let quiet = Date().addingTimeInterval(2.5)
+        while liveBusy, Date() < quiet { try? await Task.sleep(nanoseconds: 30_000_000) }
     }
 
     /// The watch took a message moments ago: no need to ask whether it is there.
@@ -629,11 +636,14 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                         if let pos { group.addTask { @MainActor in _ = await self.sendOne(pos); return (pos, 0) } }
                         for m in batch { group.addTask { @MainActor in (m, await self.sendOne(m)) } }
                         var r: [String] = []
-                        for await (m, c) in group where c != 0 && c != 207 { r.append(m) }
+                        for await (m, c) in group where c != 0 && c != 207 {
+                            if c == WatchStatus.timeout { self.imgTimeouts += 1 } else { r.append(m) }
+                        }
                         return r
                     }
                     // Give each refused piece one more try on its own before dropping the whole picture.
                     for m in refused {
+                        try? await Task.sleep(nanoseconds: 150_000_000)
                         code = await sendOne(m)
                         if code != 0 && code != 207 { break }
                         imgOneAtATime = true
@@ -641,7 +651,10 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                     if code == 0 || code == 207 { imgSentCount += batch.count - 1 }
                 } else {
                     code = await sendOne(chunk)
+                    if code == WatchStatus.timeout, !isDbg { imgTimeouts += 1; code = 0 }
                 }
+                // Nothing gets through at all.
+                if imgTimeouts > 3 { code = WatchStatus.timeout }
                 if code != 0 && code != 207 {
                     queuedImgChunks.removeAll()
                     // Try to tell the watch where the frame stopped (kept for the next drain).
@@ -654,7 +667,8 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                 if !isDbg { imgSentCount += 1 }
                 if queuedImgChunks.isEmpty && !isDbg {
                     let ms = Int(Date().timeIntervalSince(imgStartedAt) * 1000)
-                    queuedImgChunks = [dbgMessage("\(imgModeTag) TX\(imgSentCount) \(ms)ms p\(posDuringImg)")]
+                    // Goes to the watch's log with the question about this picture (a message of its own takes time).
+                    sentNote = "\(imgModeTag) TX\(imgSentCount) \(ms)ms w\(imgWindow)" + (imgTimeouts > 0 ? " T\(imgTimeouts)" : "")
                 }
                 // Brief 25 ms pacing between BLE image chunks so LiteOS-M parses & GCs cleanly.
                 if !queuedImgChunks.isEmpty {
@@ -674,7 +688,8 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     func sendPicture(_ messages: [String], tag: String, timeout: Double = 40) async -> Bool {
         let began = Date()
         imgPacingNs = 0
-        imgWindow = 4
+        imgWindow = pieceWindow
+        imgTimeouts = 0
         // One refusal slows down only the picture it happened in.
         imgOneAtATime = false
         imgModeTag = tag
@@ -690,6 +705,43 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
             _ = await drainLiveQueue()
         }
         return !imgFrameFailed && imgSentCount >= messages.count
+    }
+
+    /// How many picture messages go out at once: fewer after the watch missed some, more again after clean pictures.
+    private var pieceWindow = 3
+    private var cleanPictures = 0
+    func pictureArrived(lost: Int) {
+        if lost > 0 {
+            cleanPictures = 0
+            pieceWindow = max(1, pieceWindow - 1)
+        } else {
+            cleanPictures += 1
+            if cleanPictures >= 3, pieceWindow < 4 {
+                cleanPictures = 0
+                pieceWindow += 1
+            }
+        }
+    }
+
+    /// Asks the watch something and sends nothing else until the answer is here: the two sending at once blocks the link.
+    /// `answered` is looked at again and again. Returns false without an answer.
+    func ask(_ message: String, answered: () -> Bool) async -> Bool {
+        let free = Date().addingTimeInterval(5)
+        while liveBusy || isBusy {
+            if Task.isCancelled || Date() > free { return false }
+            try? await Task.sleep(nanoseconds: 30_000_000)
+        }
+        guard canUse, isAuthorized, watchName != nil else { return false }
+        liveBusy = true
+        let code = await sendOne(message)
+        if code == 0 || code == 207 || code == WatchStatus.timeout {
+            let deadline = Date().addingTimeInterval(2)
+            while !answered(), Date() < deadline, !Task.isCancelled { try? await Task.sleep(nanoseconds: 20_000_000) }
+        }
+        liveBusy = false
+        // What was queued meanwhile. Not waited for: the answer is what counts.
+        Task { _ = await drainLiveQueue() }
+        return answered()
     }
 
     /// Queues a short message that newer position packets must not replace. Keeps the order.
@@ -709,7 +761,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     }
 
     private func sendWithRetry(_ message: String) async -> Int {
-        var code = await sendOne(message)
+        var code = await sendOne(message, timeout: 6)
         if Self.fingerprintCodes.contains(code), let fixed = await tryOtherFingerprints(message) { return fixed }
         if code == 0 || code == 207 || WatchStatus.isPermissionError(code) || code == 200 { return code }
         if code == 16 || code == 17 || code == 4 {
@@ -789,8 +841,10 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         }
     }
 
-    private func sendOne(_ text: String) async -> Int {
-        let code = await bridgeCall(timeout: 15, fallback: WatchStatus.timeout) { done in
+    /// A call that hangs (both sides sent at the same moment) must not hold up everything after it: an answer normally
+    /// comes within half a second.
+    private func sendOne(_ text: String, timeout: Double = 3) async -> Int {
+        let code = await bridgeCall(timeout: timeout, fallback: WatchStatus.timeout) { done in
             GoViaWearBridge.send(text: text,
                                   srcPkg: WearEngineConfig.phonePackage,
                                   srcFp: WearEngineConfig.phoneFingerprint,

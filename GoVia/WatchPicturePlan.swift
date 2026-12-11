@@ -68,6 +68,8 @@ struct WatchPicturePlan {
     let tiltDeg: Double
     /// What the watch holds or is about to get: the picture in use, then those for the road ahead.
     private(set) var sent: [Picture] = []
+    /// Where the picture in use starts, also when that picture got lost.
+    private var base = 0.0
     /// How many pictures the watch holds for the road ahead of the one in use.
     static let ahead = 2
     /// True when the picture `next` returned last starts a new series.
@@ -147,20 +149,27 @@ struct WatchPicturePlan {
     /// - Parameter transferS: how long one picture takes to reach the watch.
     mutating func next(traveled s: Double, speed: Double, transferS: Double) -> Picture? {
         // Went back a long way (for example a restarted trip): start again.
-        if let first = sent.first, s < first.start - 60 { sent = [] }
+        if !sent.isEmpty, s < base - 60 { sent = [] }
         while sent.count > 1, sent[1].start <= s { sent.removeFirst() }
-        if let last = sent.last, last.end >= total - 1 { return nil }
-        if sent.filter({ $0.start > s }).count >= Self.ahead { return nil }
+        if sent.isEmpty { base = s } else if let first = sent.first, first.start <= s { base = first.start }
         let arrival = s + max(0, speed) * transferS
-        var pic = picture(from: max(0, min(sent.last?.end ?? s, total)))
-        // Skip stretches the rider will have left before their picture arrives.
-        while pic.end < arrival, pic.end < total - 1 { pic = picture(from: pic.end) }
-        sent.append(pic)
+        // The first stretch from the rider on that has no picture: after the last one, or where one got lost.
+        var from = max(0, min(max(s, base), total))
+        var pic: Picture
+        repeat {
+            for p in sent where p.start <= from + 2 && p.end > from { from = p.end }
+            if from >= total - 1 { return nil }
+            if sent.filter({ $0.start > s && $0.start < from }).count >= Self.ahead { return nil }
+            pic = picture(from: from)
+            from = pic.end
+            // Skip stretches the rider will have left before their picture arrives.
+        } while pic.end < arrival && pic.end < total - 1
+        sent.insert(pic, at: sent.firstIndex { $0.start > pic.start } ?? sent.count)
         return pic
     }
 
-    /// The last picture did not arrive: plan it again.
-    mutating func undo() { if !sent.isEmpty { sent.removeLast() } }
+    /// The picture that starts at `start` did not arrive: plan it again.
+    mutating func drop(start: Double) { sent.removeAll { abs($0.start - start) < 0.01 } }
 
     /// The place on the route closest to `p`, and how far away it is.
     func nearest(to p: Point) -> (s: Double, distance: Double) {

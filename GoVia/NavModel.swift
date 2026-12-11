@@ -132,8 +132,12 @@ final class NavModel: ObservableObject {
     /// Measured time to draw and send one picture.
     private var picTransferS = 3.5
     /// The watch's answer to the picture on its way: shown or not, and the messages it wants again.
-    private var picAnswer: (id: Int, ok: Bool)?
-    private var picWanted: (id: Int, messages: [Int])?
+    /// What the watch said last about a picture. state: 1 = ready, 0 = not yet (missing: messages to send again, -1 is the
+    /// first one), -1 = it does not have it.
+    private var picReport: (id: Int, state: Int, missing: [Int])?
+    /// The picture `deliverPicture` is busy with, and the latest ones sent: the watch may speak about them later.
+    private var picInWork = 0
+    private var picRecent: [(id: Int, messages: [String], start: Double)] = []
     /// Riding fast with the map zoomed in: pictures show more road, or they could not keep up.
     private var picWide = false
     /// The watch's map page said it can take pictures. Anything sent before that is lost: the page is still opening.
@@ -234,17 +238,12 @@ final class NavModel: ObservableObject {
             watchLink.clearPendingImageChunks()
             if let loc = lastLiveLocation ?? keepAlive.lastLocation { streamWatchLocation(loc, force: true) }
         case "pok":
-            if let id = object["id"] as? Int { picAnswer = (id: id, ok: (object["e"] as? Int ?? 0) == 0) }
+            // Watch versions before 1.0.65 say this and `pre` by themselves.
+            if let id = object["id"] as? Int { pictureReport(id, state: (object["e"] as? Int ?? 0) == 0 ? 1 : -1, missing: []) }
         case "pre":
-            if let id = object["id"] as? Int, let list = object["m"] as? [Int] {
-                if let early, early.number == id {
-                    // Nobody waits for the answer to the picture that came with the route.
-                    let again = list.filter { $0 >= -1 && $0 + 1 < early.messages.count }.map { early.messages[$0 + 1] }
-                    Task { await watchLink.repeatMessages(again) }
-                } else {
-                    picWanted = (id: id, messages: list)
-                }
-            }
+            if let id = object["id"] as? Int, let list = object["m"] as? [Int] { pictureReport(id, state: 0, missing: list) }
+        case "st":
+            if let id = object["id"] as? Int { pictureReport(id, state: object["e"] as? Int ?? -1, missing: object["m"] as? [Int] ?? []) }
         case "arrived":
             sendStatus = L("Đồng hồ báo đã đến nơi.", "The watch says you have arrived.")
             endWatchTrip()
@@ -712,6 +711,8 @@ final class NavModel: ObservableObject {
             fresh = true
             road = PictureRoad(passed: [], ahead: route?.coordinates ?? [])
         }
+        // The first picture went along with the route: see to it that it got there whole.
+        let withRoute = picWithRoute ? early : nil
         picWithRoute = false
 
         let firstNumber = nextPictureNumber(), session = picSession
@@ -747,19 +748,23 @@ final class NavModel: ObservableObject {
                 let waited = Date().timeIntervalSince(waitBegan)
                 await self.watchLink.sendNote(String(format: "{\"t\":\"dbg\",\"m\":\"LATE draw %.1f wait %.1f\"}", late - waited, waited))
             }
+            if let withRoute, withRoute.state != .drawing, withRoute.number > 0 {
+                _ = await self.deliverPicture(withRoute.number, withRoute.messages, start: withRoute.start, session: session, isThere: true)
+                guard session == self.picSession, self.lastImgCoord != nil else { return }
+            }
             if let opening {
                 let messages = WatchPicturePacker.messages(
                     id: number, stream: opening.stream, palette: opening.palette,
                     place: Self.picturePlace(opening, center: smallCenter, heading: pictureHeading, geometry: small, start: start,
                                              path: road.path(from: smallCenter)), fresh: fresh)
-                let sent = await self.deliverPicture(number, messages, session: session)
+                let sent = await self.deliverPicture(number, messages, start: start, session: session)
                 guard session == self.picSession, self.lastImgCoord != nil else { return }
                 // Refused: the map page is not open yet. Try again soon.
-                guard sent || self.picAnswer != nil else {
-                    await self.pictureFailed(number, session: session, why: "FIRST")
+                guard sent else {
+                    await self.pictureFailed(number, start: start, session: session, why: "FIRST")
                     return
                 }
-                self.picFirst = !sent
+                self.picFirst = false
                 self.watchLink.diag("first picture P\(number) \(opening.byteCount) B in \(messages.count) messages, streets \(opening.complete)")
                 number = self.nextPictureNumber()
             }
@@ -769,7 +774,7 @@ final class NavModel: ObservableObject {
                 width: geometry.width, height: geometry.height, style: style, route: road.ahead, passed: road.passed, wait: 8)
             guard session == self.picSession, self.lastImgCoord != nil, self.activeWatchRouteId != nil else { return }
             guard let picture else {
-                await self.pictureFailed(number, session: session, why: "no map data")
+                await self.pictureFailed(number, start: start, session: session, why: "no map data")
                 return
             }
             let drawnMs = Int(Date().timeIntervalSince(drawBegan) * 1000)
@@ -778,12 +783,12 @@ final class NavModel: ObservableObject {
                 place: Self.picturePlace(picture, center: center, heading: pictureHeading, geometry: geometry, start: start,
                                          path: road.path(from: center)), fresh: fresh && opening == nil)
             let sendBegan = Date()
-            let sent = await self.deliverPicture(number, messages, session: session)
+            let sent = await self.deliverPicture(number, messages, start: start, session: session)
             let sentMs = Int(Date().timeIntervalSince(sendBegan) * 1000)
             // A new route or setting came in meanwhile: this picture is no longer wanted.
             guard session == self.picSession, self.lastImgCoord != nil else { return }
             guard sent else {
-                await self.pictureFailed(number, session: session, why: "SEND \(sentMs)ms")
+                await self.pictureFailed(number, start: start, session: session, why: "SEND \(sentMs)ms")
                 return
             }
             self.picFirst = false
@@ -988,37 +993,85 @@ final class NavModel: ObservableObject {
         return picNumber
     }
 
-    /// Sends a picture and gives the watch time to say that it shows it or what it misses: it unpacks more slowly than
-    /// messages arrive. Its answer often gets lost (206 while the iPhone is sending), and every message was confirmed
-    /// as delivered, so silence counts as shown.
-    private func deliverPicture(_ number: Int, _ messages: [String], session: Int) async -> Bool {
+    /// Sends a picture and asks the watch about it until it has all of it: "delivered" only means that the message reached
+    /// the watch, and some never got to the app there. Until 1.0.64 the iPhone took silence for a yes after 3 s, and the
+    /// watch's request for the missing messages came later than that.
+    /// - Parameter isThere: it was sent before; only ask and repeat what is missing.
+    private func deliverPicture(_ number: Int, _ messages: [String], start: Double, session: Int, isThere: Bool = false) async -> Bool {
+        func wanted() -> Bool { lastImgCoord != nil && session == picSession && !Task.isCancelled }
         picSendAt = Date()
-        picAnswer = nil
-        picWanted = nil
-        guard await watchLink.sendPicture(messages, tag: "P\(number)") else { return false }
-        var deadline = Date().addingTimeInterval(3)
-        // `lastImgCoord` is nil once a new route or setting makes this picture useless.
-        while Date() < deadline, lastImgCoord != nil, session == picSession {
-            if let answer = picAnswer, answer.id == number { return answer.ok }
-            if let wanted = picWanted, wanted.id == number {
-                picWanted = nil
-                // Piece 0 is the second message; -1 asks for the first one.
-                let again = wanted.messages.filter { $0 >= -1 && $0 + 1 < messages.count }.map { messages[$0 + 1] }
-                watchLink.diag("picture P\(number): the watch asks for \(again.count) messages again")
-                if !again.isEmpty, !(await watchLink.sendPicture(again, tag: "P\(number)+")) { return false }
-                deadline = Date().addingTimeInterval(3.5)
-            }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+        picReport = nil
+        picInWork = number
+        defer { picInWork = 0 }
+        picRecent.append((id: number, messages: messages, start: start))
+        if picRecent.count > 5 { picRecent.removeFirst() }
+        var note = ""
+        if !isThere {
+            guard await watchLink.sendPicture(messages, tag: "P\(number)") else { return false }
+            note = watchLink.sentNote
         }
-        return lastImgCoord != nil && session == picSession
+        var silent = 0, again = 0, lost = 0
+        let giveUp = Date().addingTimeInterval(25)
+        while wanted(), Date() < giveUp {
+            picReport = nil
+            let text = "{\"t\":\"ask\",\"id\":\(number)" + (note.isEmpty ? "" : ",\"m\":\"\(note)\"") + "}"
+            note = ""
+            _ = await watchLink.ask(text) { [weak self] in self?.picReport?.id == number }
+            guard wanted() else { return false }
+            guard let report = picReport, report.id == number else {
+                silent += 1
+                // No word at all. Every message was confirmed, so go on; `pictureReport` still hears a late answer.
+                if silent >= 6 { return true }
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                continue
+            }
+            silent = 0
+            if report.state == 1 {
+                watchLink.pictureArrived(lost: lost)
+                if lost > 0 { watchLink.diag("picture P\(number): \(lost) messages sent again") }
+                return true
+            }
+            if report.state == -1 {
+                again += 1
+                lost += messages.count
+                guard again < 3, await watchLink.sendPicture(messages, tag: "P\(number)") else { return false }
+            } else if report.missing.isEmpty {
+                // Still unpacking.
+                try? await Task.sleep(nanoseconds: 400_000_000)
+            } else {
+                let list = Self.pieces(report.missing, of: messages)
+                lost += list.count
+                guard !list.isEmpty, await watchLink.sendPicture(list, tag: "P\(number)+") else { return false }
+            }
+            note = watchLink.sentNote
+        }
+        return false
+    }
+
+    /// Piece 0 is the second message; -1 asks for the first one.
+    private nonisolated static func pieces(_ list: [Int], of messages: [String]) -> [String] {
+        list.filter { $0 >= -1 && $0 + 1 < messages.count }.map { messages[$0 + 1] }
+    }
+
+    private func pictureReport(_ id: Int, state: Int, missing: [Int]) {
+        picReport = (id: id, state: state, missing: missing)
+        // `deliverPicture` waits for it. Anything else is about a picture it is done with.
+        guard id != picInWork, state != 1 else { return }
+        if state == 0 {
+            let messages = picRecent.last { $0.id == id }?.messages ?? (early?.number == id ? early?.messages : nil) ?? []
+            let again = Self.pieces(missing, of: messages)
+            if !again.isEmpty { Task { await watchLink.repeatMessages(again) } }
+        } else if let lost = picRecent.last(where: { $0.id == id }), lost.start >= 0 {
+            picPlan?.drop(start: lost.start)
+        }
     }
 
     /// Plans the same picture again after a short pause and tells the watch's log why.
-    private func pictureFailed(_ number: Int, session: Int, why: String) async {
+    private func pictureFailed(_ number: Int, start: Double, session: Int, why: String) async {
         if session == picSession {
-            picPlan?.undo()
+            picPlan?.drop(start: start)
             picOff = nil
-            picRetryAt = Date().addingTimeInterval(picFirst ? 1 : 4)
+            picRetryAt = Date().addingTimeInterval(1)
         }
         watchLink.diag("picture P\(number) failed: \(why)")
         await watchLink.sendNote("{\"t\":\"dbg\",\"m\":\"P\(number) \(why)\"}")
@@ -1530,6 +1583,7 @@ final class NavModel: ObservableObject {
         // The watch opens its map page again for this route and says when it is ready.
         picReady = false
         picWithRoute = false
+        picRecent = []
         picFallbackAt = .distantFuture
         // Cancel any in-flight HD map snapshot or queued BLE image chunks BEFORE sending the new route/reroute.
         // The rest of a first picture on its way goes along with the route (`pictureWithRoute`).
