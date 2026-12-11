@@ -8,7 +8,7 @@ on:
 jobs:
   build:
     # Apple-silicon pool with Xcode 26. Unit tests and the simulator build are removed for now to build faster.
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 30
     env:
       # Set these in GitHub > Settings > Secrets and variables > Actions once Huawei approves Wear Engine.
