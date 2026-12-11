@@ -4,26 +4,17 @@ import UIKit
 /// Draws one big map picture for the watch ("Ảnh lớn" mode): direction of travel up, street names along the roads and
 /// the route on top. CoreGraphics only, from OpenFreeMap vector data, so it also works while the phone is locked.
 enum WatchPictureRenderer {
-    /// How the picture is written to the file. Which of these a watch can show depends on its firmware.
-    struct Format {
-        let label: String
-        let ext: String
-        /// The picture has 1/`scale` of the screen's pixels and the watch enlarges it.
-        let scale: Int
-    }
-    static let formats: [Format] = [
-        Format(label: "JPG", ext: "jpg", scale: 1),
-        Format(label: "PNG", ext: "png", scale: 1),
-        Format(label: "JPG 1/2", ext: "jpg", scale: 2),
-        Format(label: "BIN 1/2", ext: "bin", scale: 2),
-    ]
-    static func format(_ i: Int) -> Format { formats[min(max(i, 0), formats.count - 1)] }
+    /// The picture has 1/`scale` of the screen's pixels and the watch enlarges it.
+    private static let scale = 2
 
     struct Output {
-        let data: Data
-        /// Size in the picture's own pixels.
+        /// Packed pixels, one item per message, and the colours (0xRRGGBB) they refer to.
+        let stream: [Data]
+        let palette: [Int]
+        /// Size on the watch, in screen pixels.
         let width: Int
         let height: Int
+        var byteCount: Int { stream.reduce(0) { $0 + $1.count } }
     }
 
     private struct Road { let cls: Int; let name: String; let pts: [CGPoint] }
@@ -31,10 +22,14 @@ enum WatchPictureRenderer {
     private struct Palette {
         let land, water, green, minor, major, text, halo, route, routeEdge: UIColor
         let hasGreen: Bool
+        /// Every colour once, as 0xRRGGBB.
+        let all: [Int]
         init(_ style: WatchSettings.HDMapStyle) {
+            var seen: [Int] = []
             func c(_ hex: Int) -> UIColor {
-                UIColor(red: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255,
-                        blue: CGFloat(hex & 255) / 255, alpha: 1)
+                if !seen.contains(hex) { seen.append(hex) }
+                return UIColor(red: CGFloat((hex >> 16) & 255) / 255, green: CGFloat((hex >> 8) & 255) / 255,
+                               blue: CGFloat(hex & 255) / 255, alpha: 1)
             }
             let light = style.isLight, modern = style != .darkSimple && style != .lightSimple
             land = light ? c(0xEAE6DE) : c(0x1B1D23)
@@ -47,19 +42,21 @@ enum WatchPictureRenderer {
             route = c(0x1E7BFF)
             routeEdge = light ? c(0x0B4FB3) : c(0xFFFFFF)
             hasGreen = modern
+            all = seen
         }
     }
 
     /// - Parameter metersPerPixel: metres per *screen* pixel. `width` and `height` are screen pixels too.
     static func render(center: CLLocationCoordinate2D, headingDeg: Double, metersPerPixel: Double,
-                       width: Int, height: Int, format: Format, style: WatchSettings.HDMapStyle,
+                       width: Int, height: Int, style: WatchSettings.HDMapStyle,
                        route: [CLLocationCoordinate2D]) async -> Output? {
-        let w = width / format.scale, h = height / format.scale
-        let mpp = metersPerPixel * Double(format.scale)
+        // Even numbers of pixels: the watch holds the picture as 2x2 equal pieces.
+        let w = (width / scale + 1) / 2 * 2, h = (height / scale + 1) / 2 * 2
+        let mpp = metersPerPixel * Double(scale)
         let halfDiagonalM = hypot(Double(w), Double(h)) / 2 * mpp
         guard let map = await RoadsService.areaFeatures(center: center, halfMeters: halfDiagonalM + 30) else { return nil }
 
-        let unit = CGFloat(1) / CGFloat(format.scale)
+        let unit = CGFloat(1) / CGFloat(scale)
         let colors = Palette(style)
         let size = CGSize(width: w, height: h)
         let m = WatchTileGrid.metersPerDegree
@@ -126,8 +123,9 @@ enum WatchPictureRenderer {
             strokeRoute(colors.route, 10)
             drawNames(cg, roads: roads, size: size, unit: unit, colors: colors)
         }
-        guard let data = encode(image, format: format, width: w, height: h) else { return nil }
-        return Output(data: data, width: w, height: h)
+        guard let pixels = paletteNumbers(image, width: w, height: h, palette: colors.all) else { return nil }
+        return Output(stream: WatchPicturePacker.pack(pixels, width: w, height: h), palette: colors.all,
+                      width: w * scale, height: h * scale)
     }
 
     // MARK: - Street names
@@ -142,7 +140,7 @@ enum WatchPictureRenderer {
     }
 
     private static func drawNames(_ cg: CGContext, roads: [Road], size: CGSize, unit: CGFloat, colors: Palette) {
-        let font = UIFont.systemFont(ofSize: unit == 1 ? 21 : 12, weight: .semibold)
+        let font = UIFont.systemFont(ofSize: 12, weight: .semibold)
         let fill: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: colors.text]
         // A negative stroke width fills and strokes: the outline behind the name.
         let halo: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: colors.halo,
@@ -242,10 +240,10 @@ enum WatchPictureRenderer {
         return (CGPoint(x: a.x + t0 * dx, y: a.y + t0 * dy), CGPoint(x: a.x + t1 * dx, y: a.y + t1 * dy))
     }
 
-    // MARK: - File formats
+    // MARK: - Pixels
 
-    private static func encode(_ image: UIImage, format: Format, width w: Int, height h: Int) -> Data? {
-        if format.ext == "jpg" { return image.jpegData(compressionQuality: format.scale == 1 ? 0.6 : 0.75) }
+    /// The number of the nearest palette colour for every pixel, row by row.
+    private static func paletteNumbers(_ image: UIImage, width w: Int, height h: Int, palette: [Int]) -> [UInt8]? {
         guard let cgImage = image.cgImage else { return nil }
         let count = w * h * 4
         let px = UnsafeMutablePointer<UInt8>.allocate(capacity: count)
@@ -255,20 +253,19 @@ enum WatchPictureRenderer {
                                   space: CGColorSpaceCreateDeviceRGB(),
                                   bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         ctx.draw(cgImage, in: CGRect(x: 0, y: 0, width: w, height: h))
-        if format.ext == "png" {
-            // 16 levels per channel: looks the same and makes a much smaller file.
-            for i in 0..<count { px[i] = (px[i] & 0xF0) | (px[i] >> 4) }
-            return ctx.makeImage().flatMap { UIImage(cgImage: $0).pngData() }
+        var known: [Int: UInt8] = [:]
+        return (0..<(w * h)).map { i in
+            let r = Int(px[i * 4]), g = Int(px[i * 4 + 1]), b = Int(px[i * 4 + 2])
+            let key = r << 16 | g << 8 | b
+            if let k = known[key] { return k }
+            var best = 0, bestD = Int.max
+            for (k, c) in palette.enumerated() {
+                let dr = r - (c >> 16), dg = g - (c >> 8 & 255), db = b - (c & 255)
+                let d = dr * dr + dg * dg + db * db
+                if d < bestD { bestD = d; best = k }
+            }
+            known[key] = UInt8(best)
+            return UInt8(best)
         }
-        // LiteOS raw picture: colour mode 3 = RGB565, version 1, width, height, then the pixels, little endian.
-        var out = Data([3, 1, 0, 0, UInt8(w & 255), UInt8(w >> 8), UInt8(h & 255), UInt8(h >> 8)])
-        out.reserveCapacity(8 + w * h * 2)
-        for i in 0..<(w * h) {
-            let r = UInt16(px[i * 4]) >> 3, g = UInt16(px[i * 4 + 1]) >> 2, b = UInt16(px[i * 4 + 2]) >> 3
-            let v: UInt16 = (r << 11) | (g << 5) | b
-            out.append(UInt8(v & 255))
-            out.append(UInt8(v >> 8))
-        }
-        return out
     }
 }

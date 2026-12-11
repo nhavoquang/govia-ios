@@ -121,8 +121,6 @@ final class WatchSettings: ObservableObject {
     @Published var hdShowBuildings: Bool { didSet { save() } }
     /// Temporary: how the HD picture is sent (see `WatchMapSnapshotter.testModes`).
     @Published var hdTestMode: Int { didSet { save() } }
-    /// Temporary: file format of the big pictures (see `WatchPictureRenderer.formats`).
-    @Published var pictureFormat: Int { didSet { save() } }
     /// Temporary: 2D vector frame interval on the watch (index into `vecDtTable`; 0 = automatic).
     @Published var vecDt: Int { didSet { save() } }
     static let vecDtTable = [0, 100, 150, 200, 280, 400]
@@ -181,7 +179,6 @@ final class WatchSettings: ObservableObject {
         hdShowPOI = defaults.object(forKey: "watch.hdPoi") as? Bool ?? false
         hdShowBuildings = defaults.object(forKey: "watch.hdBld") as? Bool ?? false
         hdTestMode = defaults.object(forKey: "watch.hdSendMode") as? Int ?? 1
-        pictureFormat = defaults.integer(forKey: "watch.picFormat")
         vecDt = defaults.integer(forKey: "watch.vecDt")
         wristOffsetDeg = max(-90, min(90, defaults.integer(forKey: "watch.wo")))
         needsSync = defaults.bool(forKey: "watch.needsSync")
@@ -217,7 +214,6 @@ final class WatchSettings: ObservableObject {
         defaults.set(hdShowPOI, forKey: "watch.hdPoi")
         defaults.set(hdShowBuildings, forKey: "watch.hdBld")
         defaults.set(hdTestMode, forKey: "watch.hdSendMode")
-        defaults.set(pictureFormat, forKey: "watch.picFormat")
         defaults.set(vecDt, forKey: "watch.vecDt")
         defaults.set(wristOffsetDeg, forKey: "watch.wo")
         needsSync = true

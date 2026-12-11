@@ -298,67 +298,6 @@ static NSString *gPreferredName = nil;
 #endif
 }
 
-+ (void)sendFileAtPath:(NSString *)path
-                  name:(NSString *)name
-                srcPkg:(NSString *)srcPkg
-                 srcFp:(NSString *)srcFp
-               destPkg:(NSString *)destPkg
-                destFp:(NSString *)destFp
-            onProgress:(void (^)(NSInteger))onProgress
-            completion:(void (^)(NSInteger))completion {
-#if GOVIA_HAS_WEAR_ENGINE
-    if (gWatch == nil) {
-        completion(4);
-        return;
-    }
-    WESP2PMessage *message = [WESP2PMessage initWithFilePath:path withFileName:name];
-    message.type = WESP2PMessageTypeFile;
-    __block BOOL finished = NO;
-    [[HiWear getP2PClient] send:gWatch
-                        message:message
-                        srcInfo:FNIdentity(srcPkg, srcFp)
-                       destInfo:FNIdentity(destPkg, destFp)
-                   sendCallback:^(WearEngineServerErrorCode status, int sendProgress) {
-        NSInteger code = (NSInteger)status;
-        FNMain(^{
-            if (finished) {
-                return;
-            }
-            // Code 0 is only a progress report, also at 100 %: the watch still has to check the file (then 207).
-            if (code == 0) {
-                onProgress(sendProgress);
-                return;
-            }
-            finished = YES;
-            completion(code);
-        });
-    }];
-#else
-    completion(-1);
-#endif
-}
-
-+ (void)cancelFileAtPath:(NSString *)path
-                    name:(NSString *)name
-                  srcPkg:(NSString *)srcPkg
-                   srcFp:(NSString *)srcFp
-                 destPkg:(NSString *)destPkg
-                  destFp:(NSString *)destFp {
-#if GOVIA_HAS_WEAR_ENGINE
-    if (gWatch == nil) {
-        return;
-    }
-    WESFileIdentification *file = [[WESFileIdentification alloc] init];
-    file.fileName = name;
-    file.filePath = path;
-    [[HiWear getP2PClient] cancelFileTransfer:gWatch
-                           fileIdentification:file
-                                      srcInfo:FNIdentity(srcPkg, srcFp)
-                                     destInfo:FNIdentity(destPkg, destFp)
-                   cancelFileTransferCallback:^(int status) {}];
-#endif
-}
-
 + (void)registerReceiverSrcPkg:(NSString *)srcPkg
                          srcFp:(NSString *)srcFp
                        destPkg:(NSString *)destPkg

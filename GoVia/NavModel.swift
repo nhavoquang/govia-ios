@@ -767,7 +767,7 @@ final class NavModel: ObservableObject {
             picSession += 1
             picRetryAt = .distantPast
         }
-        guard picTask == nil, !watchLink.fileBusy, Date() >= picRetryAt else { return }
+        guard picTask == nil, Date() >= picRetryAt else { return }
         let screen = WatchMapSnapshotter.screenSize(round: watchSettings.faceShape == .round)
         let geometry = WatchPicturePlan.Geometry(screenWidth: screen.w, screenHeight: screen.h,
                                                  visibleHeightM: WatchMapSnapshotter.visibleHeightM(watchSettings.zoom))
@@ -801,9 +801,6 @@ final class NavModel: ObservableObject {
         picNumber += 1
         UserDefaults.standard.set(picNumber, forKey: "watch.picNumber")
         let number = picNumber, session = picSession
-        let format = WatchPictureRenderer.format(watchSettings.pictureFormat)
-        // The watch deletes a picture when it is done with it, so eight names are enough.
-        let name = "p\(number % 8).\(format.ext)"
         let style = watchSettings.hdMapStyle
         let coords = route?.coordinates ?? []
         picTask = Task { [weak self] in
@@ -811,33 +808,29 @@ final class NavModel: ObservableObject {
             let began = Date()
             let picture = await WatchPictureRenderer.render(
                 center: center, headingDeg: pictureHeading, metersPerPixel: geometry.metersPerPixel,
-                width: geometry.width, height: geometry.height, format: format, style: style, route: coords)
+                width: geometry.width, height: geometry.height, style: style, route: coords)
             guard let self, session == self.picSession, self.lastImgCoord != nil, self.activeWatchRouteId != nil else { return }
             guard let picture else {
                 await self.pictureFailed(number, session: session, why: "no map data")
                 return
             }
             let drawnMs = Int(Date().timeIntervalSince(began) * 1000)
-            let place = String(format: "\"c\":[%.6f,%.6f],\"h\":%d,\"q\":%d", center.latitude, center.longitude,
-                               Int(pictureHeading.rounded()) % 360, Int((geometry.metersPerPixel * 1000).rounded()))
-            let size = "\"w\":\(picture.width * format.scale),\"x\":\(picture.height * format.scale),\"b\":\(picture.data.count)"
-            func note(ready: Int) -> String {
-                "{\"t\":\"pic\",\"id\":\(number),\"f\":\"\(name)\",\"ok\":\(ready),\(place),\(size),\"s\":\(Int(start))}"
-            }
-            await self.watchLink.sendNote(note(ready: 0))
+            let place = String(format: "\"c\":[%.6f,%.6f],\"h\":%d,\"q\":%d,\"w\":%d,\"x\":%d,\"s\":%d",
+                               center.latitude, center.longitude, Int(pictureHeading.rounded()) % 360,
+                               Int((geometry.metersPerPixel * 1000).rounded()), picture.width, picture.height, Int(start))
+            let messages = WatchPicturePacker.messages(id: number, stream: picture.stream, palette: picture.palette, place: place)
             let sendBegan = Date()
-            let code = await self.watchLink.sendFile(picture.data, name: name)
+            // The watch shows the picture by itself once it has every message.
+            let sent = await self.watchLink.sendPicture(messages, tag: "P\(number)")
             let sentMs = Int(Date().timeIntervalSince(sendBegan) * 1000)
-            guard code == 207 else {
-                await self.pictureFailed(number, session: session, why: "FILE c\(code) \(sentMs)ms")
-                return
-            }
             // A new route or setting came in meanwhile: this picture is no longer wanted.
             guard session == self.picSession, self.lastImgCoord != nil else { return }
+            guard sent else {
+                await self.pictureFailed(number, session: session, why: "SEND \(sentMs)ms")
+                return
+            }
             self.picTransferS = min(15, 0.6 * self.picTransferS + 0.4 * Date().timeIntervalSince(began))
-            self.watchLink.diag("picture P\(number) \(format.label) \(picture.data.count) B, drawn \(drawnMs) ms, sent \(sentMs) ms")
-            await self.watchLink.sendNote(note(ready: 1))
-            await self.watchLink.sendNote("{\"t\":\"dbg\",\"m\":\"P\(number) \(picture.data.count / 1024)KB ve\(drawnMs) gui\(sentMs)ms\"}")
+            self.watchLink.diag("picture P\(number) \(picture.byteCount) B in \(messages.count) messages, drawn \(drawnMs) ms, sent \(sentMs) ms")
         }
     }
 

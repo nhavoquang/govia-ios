@@ -494,11 +494,12 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                 if code != 0 && code != 207 { ok = false; break }
             } else if !queuedImgChunks.isEmpty {
                 let chunk = queuedImgChunks.removeFirst()
-                // Notes travel in the same queue as the tile pieces but are not part of a tile.
+                // Notes travel in the same queue as the pieces but are not part of a picture. A `pic` message must
+                // arrive before its pieces, so it goes alone.
                 let isPic = chunk.hasPrefix("{\"t\":\"pic\"")
-                let isDbg = isPic || chunk.hasPrefix("{\"t\":\"dbg\"")
+                let isDbg = chunk.hasPrefix("{\"t\":\"dbg\"")
                 var code: Int
-                if imgWindow > 1 && !imgOneAtATime && !isDbg {
+                if imgWindow > 1 && !imgOneAtATime && !isDbg && !isPic {
                     // Send up to `imgWindow` pieces at once; the watch places each by its offset, so order does not matter.
                     var batch = [chunk]
                     while batch.count < imgWindow, let nx = queuedImgChunks.first, !nx.hasPrefix("{\"t\":\"dbg\"") {
@@ -523,8 +524,6 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                 }
                 if code != 0 && code != 207 {
                     queuedImgChunks.removeAll()
-                    // Without this note the watch would never show the picture it already has: keep it for the next drain.
-                    if isPic { queuedImgChunks = [chunk] }
                     // Try to tell the watch where the frame stopped (kept for the next drain).
                     if !isDbg { queuedImgChunks = [dbgMessage("\(imgModeTag) TXFAIL c\(code) \(imgSentCount)/\(imgTotalCount)")] }
                     imgFrameFailed = true
@@ -548,36 +547,26 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         return ok
     }
 
-    // MARK: Big pictures (sent as files)
+    // MARK: Big pictures
 
-    /// True while a file is on its way: one file at a time.
-    private(set) var fileBusy = false
-
-    /// Sends a file to the watch app's own folder. Returns 207 when the watch confirmed it.
-    func sendFile(_ data: Data, name: String) async -> Int {
-        guard canUse, isAuthorized, watchName != nil, !fileBusy else { return -3 }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
-        // Must stay readable while the phone is locked.
-        guard (try? data.write(to: url, options: [.atomic, .noFileProtection])) != nil else { return -4 }
-        fileBusy = true
-        defer { fileBusy = false }
-        let code = await bridgeCall(timeout: 40, fallback: WatchStatus.timeout) { done in
-            GoViaWearBridge.sendFile(path: url.path, name: name,
-                                     srcPkg: WearEngineConfig.phonePackage,
-                                     srcFp: WearEngineConfig.phoneFingerprint,
-                                     destPkg: WearEngineConfig.watchPackage,
-                                     destFp: watchFingerprint,
-                                     onProgress: { _ in },
-                                     completion: { code in done(code) })
+    /// Sends the messages of one big picture (`WatchPicturePacker.messages`). Returns true when the watch got them all.
+    /// Positions still go out in between. Gives up after `timeout` seconds.
+    func sendPicture(_ messages: [String], tag: String, timeout: Double = 40) async -> Bool {
+        let began = Date()
+        imgPacingNs = 0
+        imgWindow = 4
+        imgModeTag = tag
+        await sendImageFrame(messages)
+        // Another drain may be doing the work, or the watch may be out of reach for a moment.
+        while !imgFrameFailed, imgSentCount < messages.count, !queuedImgChunks.isEmpty || liveBusy {
+            if Date().timeIntervalSince(began) > timeout {
+                queuedImgChunks.removeAll()
+                return false
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            _ = await drainLiveQueue()
         }
-        if code == WatchStatus.timeout {
-            GoViaWearBridge.cancelFile(path: url.path, name: name,
-                                       srcPkg: WearEngineConfig.phonePackage,
-                                       srcFp: WearEngineConfig.phoneFingerprint,
-                                       destPkg: WearEngineConfig.watchPackage,
-                                       destFp: watchFingerprint)
-        }
-        return code
+        return !imgFrameFailed && imgSentCount >= messages.count
     }
 
     /// Queues a short message that newer position packets must not replace. Keeps the order.

@@ -449,19 +449,6 @@ private struct GameMode25DSection: View {
                                 }
                             }
                         }
-
-                        if settings.bigPictureMode {
-                            Text(L("Định dạng file ảnh (tạm thời)", "Picture file format (temporary)"))
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.top, 4)
-                            Picker("", selection: $settings.pictureFormat) {
-                                ForEach(0..<WatchPictureRenderer.formats.count, id: \.self) { i in
-                                    Text(WatchPictureRenderer.formats[i].label).tag(i)
-                                }
-                            }
-                            .pickerStyle(.segmented)
-                            .onChange(of: settings.pictureFormat) { _ in nav.syncWatchSettingsNow() }
-                        }
                     }
                 }
 
