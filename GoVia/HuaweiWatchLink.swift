@@ -200,6 +200,8 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     var imgModeTag = "M0"
     /// How many image messages may be in flight at once (1 = wait for each acknowledgement).
     var imgWindow = 1
+    /// Set when a group of image messages was refused but sending them one by one worked: no more groups after that.
+    private var imgOneAtATime = false
     /// true when the last image frame was dropped because a message failed.
     var imgFrameFailed = false
     /// Position packets sent while an image frame was in progress (shown in the TX stat), and when the last one left.
@@ -494,20 +496,25 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                 let chunk = queuedImgChunks.removeFirst()
                 let isDbg = chunk.hasPrefix("{\"t\":\"dbg\"")
                 var code: Int
-                if imgWindow > 1 && !isDbg {
+                if imgWindow > 1 && !imgOneAtATime && !isDbg {
                     // Send up to `imgWindow` pieces at once; the watch places each by its offset, so order does not matter.
                     var batch = [chunk]
                     while batch.count < imgWindow, let nx = queuedImgChunks.first, !nx.hasPrefix("{\"t\":\"dbg\"") {
                         batch.append(queuedImgChunks.removeFirst())
                     }
                     code = 0
-                    let results = await withTaskGroup(of: Int.self) { group -> [Int] in
-                        for m in batch { group.addTask { @MainActor in await self.sendOne(m) } }
-                        var r: [Int] = []
-                        for await c in group { r.append(c) }
+                    let refused = await withTaskGroup(of: (String, Int).self) { group -> [String] in
+                        for m in batch { group.addTask { @MainActor in (m, await self.sendOne(m)) } }
+                        var r: [String] = []
+                        for await (m, c) in group where c != 0 && c != 207 { r.append(m) }
                         return r
                     }
-                    for c in results where c != 0 && c != 207 { code = c }
+                    // Give each refused piece one more try on its own before dropping the whole picture.
+                    for m in refused {
+                        code = await sendOne(m)
+                        if code != 0 && code != 207 { break }
+                        imgOneAtATime = true
+                    }
                     if code == 0 || code == 207 { imgSentCount += batch.count - 1 }
                 } else {
                     code = await sendOne(chunk)

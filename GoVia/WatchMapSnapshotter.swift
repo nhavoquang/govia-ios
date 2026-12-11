@@ -45,13 +45,14 @@ enum WatchMapSnapshotter {
         /// Image messages in flight at once.
         var window = 1
     }
-    /// Tile sending options (Settings > 2D HD): the picture is a 3x3 ring of north-up tiles, one at a time.
+    /// Image bytes per message: with base64 and the JSON around it this stays under Huawei's 1 KB message limit
+    /// (and under our own 900 B rule).
+    static let payloadBytes = 560
+    /// Tile sending options (Settings > 2D HD): the picture is a 2x2 block of north-up tiles, sent one at a time.
     static let testModes: [TestMode] = [
-        TestMode(label: "0 · Mảnh 128 px, tin 1500 B, gửi lần lượt", scale: 3, format: 0, payloadBytes: 1500, pacingMs: 0),
-        TestMode(label: "1 · Mảnh 128 px, tin 1500 B, 4 gói cùng lúc", scale: 3, format: 0, payloadBytes: 1500, pacingMs: 0, window: 4),
-        TestMode(label: "2 · Mảnh 128 px, tin 560 B, gửi lần lượt", scale: 3, format: 0, payloadBytes: 560, pacingMs: 0),
-        TestMode(label: "3 · Mảnh 128 px, tin 560 B, 4 gói cùng lúc", scale: 3, format: 0, payloadBytes: 560, pacingMs: 0, window: 4),
-        TestMode(label: "4 · Mảnh phóng 4x (rộng hơn, mờ hơn), 4 gói cùng lúc", scale: 4, format: 0, payloadBytes: 1500, pacingMs: 0, window: 4),
+        TestMode(label: "0 · Gửi lần lượt từng gói", scale: 3, format: 0, payloadBytes: payloadBytes, pacingMs: 0),
+        TestMode(label: "1 · 4 gói cùng lúc", scale: 3, format: 0, payloadBytes: payloadBytes, pacingMs: 0, window: 4),
+        TestMode(label: "2 · Phóng 4x (rộng hơn, mờ hơn), 4 gói cùng lúc", scale: 4, format: 0, payloadBytes: payloadBytes, pacingMs: 0, window: 4),
     ]
     static func testMode(_ i: Int) -> TestMode { testModes[min(max(i, 0), testModes.count - 1)] }
 
@@ -105,13 +106,24 @@ enum WatchMapSnapshotter {
         let aheadCenter = nu ? center : offsetCoordinate(center, meters: lookAheadFrac * scrImgH * mpp, bearingDeg: headingDeg)
         let size = CGSize(width: w, height: h)
 
-        let base: Base?
-        if style == .satellite {
+        lastFailure = ""
+        // MapLibre and MapKit draw with the GPU, which iOS refuses to a background app (phone locked or in a pocket):
+        // their snapshots then never finish. Tiles are therefore drawn on the CPU; the GPU is only used in the foreground.
+        let active = await MainActor.run { UIApplication.shared.applicationState == .active }
+        var base: Base?
+        if style == .satellite, active {
             base = await mapKitBase(center: aheadCenter, heading: camHeading, mpp: mpp, size: size, showPOI: showPOI)
-        } else {
+        }
+        if base == nil, nu {
+            base = await vectorBase(center: aheadCenter, mpp: mpp, size: size, style: style)
+        }
+        if base == nil, active, style != .satellite {
             base = await mapLibreBase(center: aheadCenter, heading: camHeading, mpp: mpp, size: size, style: style)
         }
-        guard let base else { lastFailure = "snap nil"; return nil }
+        guard let base else {
+            if lastFailure.isEmpty { lastFailure = "snap nil" }
+            return nil
+        }
         guard !Task.isCancelled else { lastFailure = "cancel"; return nil }
 
         let fmt = UIGraphicsImageRendererFormat()
@@ -273,7 +285,7 @@ enum WatchMapSnapshotter {
 
     static let tileSize = 160
 
-    struct TileKey: Hashable { let i: Int; let j: Int }
+    typealias TileKey = WatchTileGrid.TileKey
 
     /// Ground size of one tile in metres.
     static func tileMeters(zoom: WatchSettings.Zoom, round: Bool, scale: Int) -> Double {
@@ -281,55 +293,90 @@ enum WatchMapSnapshotter {
         return Double(tileSize) * mpp
     }
 
-    private static func local(_ c: CLLocationCoordinate2D, _ a: CLLocationCoordinate2D) -> (x: Double, y: Double) {
-        ((c.longitude - a.longitude) * cos(a.latitude * .pi / 180) * 111_320, (c.latitude - a.latitude) * 110_540)
+    /// Metres east / north of the grid anchor.
+    static func local(_ c: CLLocationCoordinate2D, _ a: CLLocationCoordinate2D) -> (x: Double, y: Double) {
+        let m = WatchTileGrid.metersPerDegree
+        return ((c.longitude - a.longitude) * cos(a.latitude * .pi / 180) * m, (c.latitude - a.latitude) * m)
     }
 
     static func tileKey(_ c: CLLocationCoordinate2D, anchor: CLLocationCoordinate2D, tileM: Double) -> TileKey {
         let p = local(c, anchor)
-        return TileKey(i: Int((p.x / tileM).rounded(.down)), j: Int((p.y / tileM).rounded(.down)))
+        return WatchTileGrid.key(x: p.x, y: p.y, tileM: tileM)
     }
 
     static func tileCenter(_ k: TileKey, anchor: CLLocationCoordinate2D, tileM: Double) -> CLLocationCoordinate2D {
+        let m = WatchTileGrid.metersPerDegree
         let x = (Double(k.i) + 0.5) * tileM, y = (Double(k.j) + 0.5) * tileM
-        return CLLocationCoordinate2D(latitude: anchor.latitude + y / 110_540,
-                                      longitude: anchor.longitude + x / (cos(anchor.latitude * .pi / 180) * 111_320))
+        return CLLocationCoordinate2D(latitude: anchor.latitude + y / m,
+                                      longitude: anchor.longitude + x / (cos(anchor.latitude * .pi / 180) * m))
     }
 
-    /// The missing tile of the 3x3 ring around the rider that is nearest to a point ahead of the rider.
-    static func nextTile(center: CLLocationCoordinate2D, headingDeg: Double, aheadFrac: Double,
-                         anchor: CLLocationCoordinate2D, tileM: Double, have: Set<TileKey>,
-                         ahead: CLLocationCoordinate2D? = nil) -> TileKey? {
-        let me = tileKey(center, anchor: anchor, tileM: tileM)
-        let p = local(center, anchor)
-        let hr = headingDeg * .pi / 180
-        var ax = p.x + sin(hr) * tileM * aheadFrac, ay = p.y + cos(hr) * tileM * aheadFrac
-        if let a = ahead { let q = local(a, anchor); ax = q.x; ay = q.y }
-        if !have.contains(me) { return me }
-        var best: (TileKey, Double)?
-        for di in -1...1 {
-            for dj in -1...1 {
-                let k = TileKey(i: me.i + di, j: me.j + dj)
-                if have.contains(k) { continue }
-                let cx = (Double(k.i) + 0.5) * tileM, cy = (Double(k.j) + 0.5) * tileM
-                let d = hypot(cx - ax, cy - ay)
-                if best == nil || d < best!.1 { best = (k, d) }
-            }
-        }
-        return best?.0
-    }
-
-    /// Slot to reuse: the one holding the tile farthest from the rider's tile.
-    static func farthestSlot(_ slots: [TileKey?], from me: TileKey) -> Int {
-        var best = 0, bestD = -1
-        for (n, s) in slots.enumerated() {
-            let d = s.map { max(abs($0.i - me.i), abs($0.j - me.j)) } ?? 99
-            if d > bestD { bestD = d; best = n }
-        }
-        return best
+    /// Distance in metres from the rider to the middle of the visible map.
+    static func focusAheadMeters(zoom: WatchSettings.Zoom, round: Bool) -> Double {
+        WatchTileGrid.focusAheadPx * visibleHeightM(zoom) / Double(screenSize(round: round).h)
     }
 
     // MARK: - Map sources
+
+    /// North-up map drawn with CoreGraphics from OpenFreeMap vector data: works in the background and, once the area
+    /// is cached, offline. No labels (they would be blurred 3x and upside down on a rotated map). The colours are
+    /// exact levels of the watch palette, so flat areas stay one long run and the tile stays small.
+    private static func vectorBase(center: CLLocationCoordinate2D, mpp: Double, size: CGSize,
+                                   style: WatchSettings.HDMapStyle) async -> Base? {
+        let halfM = Double(max(size.width, size.height)) / 2 * mpp
+        guard let map = await RoadsService.areaFeatures(center: center, halfMeters: halfM + 20) else {
+            lastFailure = "map data"
+            return nil
+        }
+        func color(_ r: Int, _ g: Int, _ b: Int) -> CGColor {
+            UIColor(red: CGFloat(levels[r]) / 255, green: CGFloat(levels[g]) / 255, blue: CGFloat(levels[b]) / 255, alpha: 1).cgColor
+        }
+        let light = style.isLight, modern = style == .darkModern || style == .lightModern
+        let land = light ? color(3, 3, 3) : color(0, 0, 0)
+        let water = light ? color(2, 2, 3) : color(0, 0, 1)
+        let green = light ? color(2, 3, 2) : color(0, 1, 0)
+        let minor = light ? color(2, 2, 2) : color(1, 1, 1)
+        let major = light ? (modern ? color(3, 2, 1) : color(1, 1, 1)) : color(2, 2, 2)
+        let widths: [CGFloat] = [1, 1.6, 2.6, 3.6]
+
+        let m = WatchTileGrid.metersPerDegree, cosLat = cos(center.latitude * .pi / 180)
+        let point: (CLLocationCoordinate2D) -> CGPoint = { c in
+            CGPoint(x: Double(size.width) / 2 + (c.longitude - center.longitude) * cosLat * m / mpp,
+                    y: Double(size.height) / 2 - (c.latitude - center.latitude) * m / mpp)
+        }
+        let visible = CGRect(origin: .zero, size: size).insetBy(dx: -6, dy: -6)
+        func path(_ coords: [CLLocationCoordinate2D], closed: Bool) -> CGPath? {
+            let p = CGMutablePath()
+            p.addLines(between: coords.map(point))
+            if closed { p.closeSubpath() }
+            // Grow the box a little: a straight east-west road has no height and would never intersect.
+            return p.boundingBox.insetBy(dx: -1, dy: -1).intersects(visible) ? p : nil
+        }
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        fmt.opaque = true
+        let image = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
+            let cg = ctx.cgContext
+            cg.setFillColor(land)
+            cg.fill(CGRect(origin: .zero, size: size))
+            if modern {
+                cg.setFillColor(green)
+                for a in map.green { if let p = path(a.points, closed: true) { cg.addPath(p); cg.fillPath() } }
+            }
+            cg.setFillColor(water)
+            for a in map.water { if let p = path(a.points, closed: true) { cg.addPath(p); cg.fillPath() } }
+            cg.setLineCap(.round)
+            cg.setLineJoin(.round)
+            for cls in 0...3 {
+                cg.setStrokeColor(cls >= 2 ? major : minor)
+                cg.setLineWidth(widths[cls])
+                for r in map.roads where r.cls == cls {
+                    if let p = path(r.points, closed: false) { cg.addPath(p); cg.strokePath() }
+                }
+            }
+        }
+        return Base(image: image, point: point)
+    }
 
     /// OpenFreeMap vector tiles (OpenStreetMap data) through MapLibre: the same source as the phone's own map.
     @MainActor
@@ -345,13 +392,14 @@ enum WatchMapSnapshotter {
         final class Once { var done = false }
         let once = Once()
         return await withCheckedContinuation { (cont: CheckedContinuation<Base?, Never>) in
-            snapper.start { snapshot, _ in
+            snapper.start { snapshot, error in
                 _ = snapper // keep the snapshotter alive until it finishes
                 guard !once.done else { return }
                 once.done = true
                 if let snapshot {
                     cont.resume(returning: Base(image: snapshot.image, point: { snapshot.point(for: $0) }))
                 } else {
+                    Self.lastFailure = "snap err \((error as NSError?)?.code ?? 0)"
                     cont.resume(returning: nil)
                 }
             }

@@ -112,6 +112,45 @@ struct RoadsService {
 
     // MARK: OpenFreeMap Vector Tiles (MVT z14)
 
+    /// Every road, river and park in a square around `center`, for the watch's map pictures. Decoded z14 tiles
+    /// (about 2.4 km wide) are kept in memory, so neighbouring pictures need no new download.
+    /// nil when part of the area could not be loaded (never a half-empty map).
+    static func areaFeatures(center: CLLocationCoordinate2D, halfMeters: Double) async -> MapFeatures? {
+        var out = MapFeatures()
+        for tile in tilesAlong([center], marginMeters: halfMeters, zoom: 14, maxTiles: 4) {
+            guard let t = await DecodedTileCache.shared.tile(tile) else { return nil }
+            out.roads += t.unnamedRoads + t.namedRoads
+            out.water += t.water
+            out.green += t.green
+        }
+        return out
+    }
+
+    private actor DecodedTileCache {
+        static let shared = DecodedTileCache()
+        private var tiles: [TileCoord: TileDecoded] = [:]
+        private var order: [TileCoord] = []
+
+        func tile(_ c: TileCoord) async -> TileDecoded? {
+            if let t = tiles[c] { return t }
+            guard let template = await TileTemplateCache.shared.template(),
+                  let url = URL(string: template
+                    .replacingOccurrences(of: "{z}", with: "14")
+                    .replacingOccurrences(of: "{x}", with: "\(c.x)")
+                    .replacingOccurrences(of: "{y}", with: "\(c.y)")) else { return nil }
+            var req = URLRequest(url: url)
+            req.setValue(HTTP.userAgent, forHTTPHeaderField: "User-Agent")
+            req.timeoutInterval = 7
+            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+                  (resp as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { return nil }
+            let t = RoadsService.decodeMVTTile(RoadsService.gunzipIfNeeded(data), zoom: 14, tx: c.x, ty: c.y)
+            if tiles[c] == nil { order.append(c) }
+            tiles[c] = t
+            if order.count > 6 { tiles[order.removeFirst()] = nil }
+            return t
+        }
+    }
+
     private struct TileCoord: Hashable {
         let x: Int
         let y: Int
