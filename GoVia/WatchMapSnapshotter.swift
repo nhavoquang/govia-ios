@@ -271,7 +271,7 @@ enum WatchMapSnapshotter {
 
     // MARK: - Tile grid (fixed world grid anchored at the first rider position)
 
-    static let tileSize = 128
+    static let tileSize = 160
 
     struct TileKey: Hashable { let i: Int; let j: Int }
 
@@ -298,11 +298,14 @@ enum WatchMapSnapshotter {
 
     /// The missing tile of the 3x3 ring around the rider that is nearest to a point ahead of the rider.
     static func nextTile(center: CLLocationCoordinate2D, headingDeg: Double, aheadFrac: Double,
-                         anchor: CLLocationCoordinate2D, tileM: Double, have: Set<TileKey>) -> TileKey? {
+                         anchor: CLLocationCoordinate2D, tileM: Double, have: Set<TileKey>,
+                         ahead: CLLocationCoordinate2D? = nil) -> TileKey? {
         let me = tileKey(center, anchor: anchor, tileM: tileM)
         let p = local(center, anchor)
         let hr = headingDeg * .pi / 180
-        let ax = p.x + sin(hr) * tileM * aheadFrac, ay = p.y + cos(hr) * tileM * aheadFrac
+        var ax = p.x + sin(hr) * tileM * aheadFrac, ay = p.y + cos(hr) * tileM * aheadFrac
+        if let a = ahead { let q = local(a, anchor); ax = q.x; ay = q.y }
+        if !have.contains(me) { return me }
         var best: (TileKey, Double)?
         for di in -1...1 {
             for dj in -1...1 {

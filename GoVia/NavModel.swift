@@ -115,7 +115,7 @@ final class NavModel: ObservableObject {
     private var lastImgSentAt: Date = .distantPast
     private var lastImgCoord: CLLocationCoordinate2D?
     /// 2D HD tiles: what each of the watch's 9 tile slots holds, the slot being sent, and the grid origin.
-    private var tileSlots: [WatchMapSnapshotter.TileKey?] = Array(repeating: nil, count: 9)
+    private var tileSlots: [WatchMapSnapshotter.TileKey?] = Array(repeating: nil, count: 3)
     private var tilePending: Int?
     private var tileAnchor: CLLocationCoordinate2D?
     private var lastImgHeading: Double = -999
@@ -632,7 +632,7 @@ final class NavModel: ObservableObject {
         }
         if watchSettings.hdImageMode, imgRenderTask == nil, !watchLink.hasPendingImageChunks {
             if lastImgCoord == nil {
-                tileSlots = Array(repeating: nil, count: 9)
+                tileSlots = Array(repeating: nil, count: 3)
                 tilePending = nil
                 lastImgCoord = location.coordinate
             }
@@ -658,8 +658,19 @@ final class NavModel: ObservableObject {
             if tileAnchor == nil { tileAnchor = center }
             let anchor = tileAnchor ?? center
             let have = Set(tileSlots.compactMap { $0 })
+            // Look-ahead point ~0.8 tile along the ROUTE (not the compass heading): tiles are loaded along the way to go.
+            var aheadPt: CLLocationCoordinate2D?
+            if offState == 0 {
+                var acc = 0.0, prev = center
+                for c in routeAhead(route?.coordinates ?? [], from: center) {
+                    acc += CLLocation(latitude: prev.latitude, longitude: prev.longitude)
+                        .distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude))
+                    prev = c; aheadPt = c
+                    if acc >= tileM * 0.8 { break }
+                }
+            }
             if let key = WatchMapSnapshotter.nextTile(center: center, headingDeg: baseHeading, aheadFrac: speedKmh >= 7 ? 0.6 : 0,
-                                                      anchor: anchor, tileM: tileM, have: have) {
+                                                      anchor: anchor, tileM: tileM, have: have, ahead: aheadPt) {
                 let riderKey = WatchMapSnapshotter.tileKey(center, anchor: anchor, tileM: tileM)
                 let slot = tileSlots.firstIndex(where: { $0 == nil }) ?? WatchMapSnapshotter.farthestSlot(tileSlots, from: riderKey)
                 tileSlots[slot] = key
@@ -667,14 +678,8 @@ final class NavModel: ObservableObject {
                 imgFrameSeq += 1
                 let frameId = imgFrameSeq
                 let tc = WatchMapSnapshotter.tileCenter(key, anchor: anchor, tileM: tileM)
-                // Route points in and around this tile (with their neighbours so the line stays continuous).
-                let all = route?.coordinates ?? []
-                let tcLoc = CLLocation(latitude: tc.latitude, longitude: tc.longitude)
-                let near = all.map { CLLocation(latitude: $0.latitude, longitude: $0.longitude).distance(from: tcLoc) <= tileM * 1.1 }
-                var coords: [CLLocationCoordinate2D] = []
-                for n in all.indices where near[n] || (n > 0 && near[n - 1]) || (n + 1 < all.count && near[n + 1]) {
-                    coords.append(all[n])
-                }
+                // The route is NOT drawn into the picture: the watch draws it itself.
+                let coords: [CLLocationCoordinate2D] = []
                 let style = watchSettings.hdMapStyle
                 let showPOI = watchSettings.hdShowPOI
                 let showBuildings = watchSettings.hdShowBuildings
