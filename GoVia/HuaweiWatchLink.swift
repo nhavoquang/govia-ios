@@ -210,6 +210,98 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     private func dbgMessage(_ text: String) -> String { "{\"t\":\"dbg\",\"m\":\"\(text)\"}" }
     var hasPendingImageChunks: Bool { !queuedImgChunks.isEmpty }
     func clearPendingImageChunks() { queuedImgChunks.removeAll() }
+    // MARK: Staying connected
+
+    private var active = false
+    private var keeper: Task<Void, Never>?
+    /// A ping or a greeting is on its way; a route waits for it.
+    private var checking = false
+    private var misses = 0
+
+    /// Connects by itself when the app opens, and again when the watch went away. Until this, the user had to tap
+    /// "Check again" every time. Never opens Huawei Health: that happens only when the user taps Connect.
+    func setActive(_ on: Bool) {
+        active = on
+        guard on, keeper == nil else { return }
+        keeper = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.keepConnected()
+                // Looks more often while the watch is not there.
+                let wait: Double = self.appReachable ? 15 : 4
+                try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            }
+        }
+    }
+
+    private func keepConnected() async {
+        guard active, canUse, isAuthorized, !isBusy, !liveBusy, !checking else { return }
+        // Messages arriving say more than a ping.
+        if appReachable, Date().timeIntervalSince(deliveredAt) < 14 { return }
+        checking = true
+        defer { checking = false }
+        if watchName == nil {
+            startSDKLog()
+            let (name, _) = await findWatch()
+            guard let name else { return }
+            watchName = name
+            await connectWatchLink()
+        } else if misses >= 3 {
+            // Still not there: look the watch up again, its old handle may be dead.
+            misses = 0
+            let (name, _) = await findWatch()
+            if let name { watchName = name }
+            await connectWatchLink()
+        }
+        await check()
+    }
+
+    /// Asks whether GoVia on the watch is there, and greets it. A ping alone is not seen by the watch app, and without a
+    /// message watch versions before 1.0.64 go on to listen for other phones after a few seconds.
+    private func check() async {
+        var code = await pingApp()
+        var there = code == 0 || code == 202 || code == 207
+        if there {
+            await ensureReceiverRegistered()
+            code = await sendOne("{\"t\":\"hi\"}")
+            there = code == 0 || code == 207
+        }
+        // The permission is given up only when the user sends or connects: here the error may be a passing one.
+        misses = there ? 0 : misses + 1
+        if appReachable != there {
+            diag("watch \(there ? "back" : "gone"): \(code)")
+            appReachable = there
+            if !isBusy { statusText = "\(watchName ?? ""): \(WatchStatus.describe(there ? 202 : code))" }
+        }
+    }
+
+    private func waitForCheck() async {
+        let deadline = Date().addingTimeInterval(10)
+        while checking, Date() < deadline { try? await Task.sleep(nanoseconds: 50_000_000) }
+    }
+
+    /// The watch took a message moments ago: no need to ask whether it is there.
+    private var deliveredAt = Date.distantPast
+    private var justHeard: Bool { receiverRegistered && Date().timeIntervalSince(deliveredAt) < 8 }
+    /// A picture can go out before the route: the watch app was open when last asked.
+    var canSendAhead: Bool { canUse && isAuthorized && watchName != nil && appReachable && !isBusy }
+
+    /// Stops sending the picture on its way. Returns its messages that have not gone out, or nil when one was refused.
+    func takePictureQueue() async -> [String]? {
+        let rest = queuedImgChunks.filter { !$0.hasPrefix("{\"t\":\"dbg\"") }
+        queuedImgChunks.removeAll()
+        // Let the messages already handed to Wear Engine finish.
+        let deadline = Date().addingTimeInterval(2)
+        while liveBusy, Date() < deadline { try? await Task.sleep(nanoseconds: 30_000_000) }
+        queuedImgChunks.removeAll()
+        return imgFrameFailed || liveBusy ? nil : rest
+    }
+
+    /// Messages the watch asked for again, after whatever is on its way.
+    func repeatMessages(_ messages: [String]) async {
+        queuedImgChunks += messages
+        _ = await drainLiveQueue()
+    }
     private static let authKey = "wearEngine.authorized.v1"
     private static let fingerprintKey = "wearEngine.fingerprintVariant.v1"
     private static let authVariantKey = "wearEngine.authVariant.v3"
@@ -307,6 +399,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         }
         isBusy = true
         defer { isBusy = false }
+        await waitForCheck()
         startSDKLog()
 
         if !isAuthorized {
@@ -347,9 +440,10 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         // The first ping right after connecting often says 201 and the next says 202: keep asking
         // for a few seconds so one tap is enough. The receiver is registered after the pings, so
         // the two never write to the watch at the same time.
-        let reachable = await waitForWatchApp(name: name, seconds: 8)
+        _ = await waitForWatchApp(name: name, seconds: 8)
         await ensureReceiverRegistered()
-        return reachable
+        if appReachable { await check() }
+        return appReachable
     }
 
     /// Pings the watch app; with `seconds` > 0 keeps asking while it is installed but not open.
@@ -392,6 +486,24 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     /// Throws only when the route itself did not arrive.
     @discardableResult
     func send(_ messages: [String]) async throws -> WatchSendReport {
+        do {
+            return try await sendOnce(messages)
+        } catch let error as WatchLinkError {
+            // Connect again and give it one more try before bothering the user.
+            guard isAuthorized, !Task.isCancelled else { throw error }
+            diag("send failed, reconnecting")
+            statusText = L("Mất kết nối, đang kết nối lại...", "Connection lost, reconnecting...")
+            receiverRegistered = false
+            deliveredAt = .distantPast
+            await connect()
+            // Never opens Huawei Health from here; without a watch the text on screen already says why.
+            guard isAuthorized, watchName != nil else { throw WatchLinkError.notReady(statusText) }
+            return try await sendOnce(messages)
+        }
+    }
+
+    private func sendOnce(_ messages: [String]) async throws -> WatchSendReport {
+        await waitForCheck()
         if watchName == nil || !isAuthorized {
             _ = await connect()
         }
@@ -400,7 +512,8 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         }
         isBusy = true
         defer { isBusy = false }
-        let reachable = await waitForWatchApp(name: name, seconds: 12)
+        var reachable = justHeard
+        if !reachable { reachable = await waitForWatchApp(name: name, seconds: 6) }
         // Ping only says whether Wear Engine sees a registered receiver (a ping carries no fingerprints,
         // so it can say 201 even though a send with fingerprints would arrive): try the real send and
         // let its own code decide.
@@ -568,7 +681,8 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
         await sendImageFrame(messages)
         // Another drain may be doing the work, or the watch may be out of reach for a moment.
         while !imgFrameFailed, imgSentCount < messages.count, !queuedImgChunks.isEmpty || liveBusy {
-            if Date().timeIntervalSince(began) > timeout {
+            // A cancelled task cannot sleep: without this the loop would never let go of the main thread.
+            if Task.isCancelled || Date().timeIntervalSince(began) > timeout {
                 queuedImgChunks.removeAll()
                 return false
             }
@@ -676,7 +790,7 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
     }
 
     private func sendOne(_ text: String) async -> Int {
-        await bridgeCall(timeout: 15, fallback: WatchStatus.timeout) { done in
+        let code = await bridgeCall(timeout: 15, fallback: WatchStatus.timeout) { done in
             GoViaWearBridge.send(text: text,
                                   srcPkg: WearEngineConfig.phonePackage,
                                   srcFp: WearEngineConfig.phoneFingerprint,
@@ -684,6 +798,8 @@ final class HuaweiWatchLink: ObservableObject, WatchLink {
                                   destFp: watchFingerprint,
                                   completion: { code in done(code) })
         }
+        if code == 0 || code == 207 { deliveredAt = Date() }
+        return code
     }
 
     private func registerReceiver() async -> Int {

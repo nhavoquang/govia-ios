@@ -513,7 +513,48 @@ enum WatchPacker {
     /// respects `roadDetail` (0 = Light: <= 45 main road pts, 0 water; 1 = Medium: <= 90 pts, 0 water;
     /// 2 = Full: <= 160 pts, <= 50 water pts) and caps route at <= 120 vertices so transfer is 4-6 tiny packets
     /// (~1.2-1.8 KB) and never OOMs or triggers Watchdog kills during route handoff.
-    static func slimMessages(for route: WatchRoute, routeId: Int, roadDetail: Int = 0) -> [String] {
+    /// - Parameter lineOnly: no roads or water: the map comes as pictures.
+    static func slimMessages(for route: WatchRoute, routeId: Int, roadDetail: Int = 0, lineOnly: Bool = false) -> [String] {
+        messages(for: slimRoute(route, roadDetail: roadDetail, lineOnly: lineOnly), routeId: routeId)
+    }
+
+    /// A route for the watch's big picture page while it is open, ready to use there: `{"t":"rt","id":N,"k":part,"n":parts}`
+    /// with the route itself ("r") in the first part, and points ("p") and turns ("d") spread over all of them.
+    static func openPageMessages(for route: WatchRoute, routeId: Int) -> [String] {
+        let slim = slimRoute(route, roadDetail: 0, lineOnly: true)
+        var turns = slim.turns
+        if turns.last?.direction != "arrive" {
+            turns.append(.init(direction: "arrive", distance: 0, street: "", at: max(0, slim.route.count - 1)))
+        }
+        let seconds = Double(route.durationSeconds), meters = Double(route.totalMeters)
+        let pace = seconds > 0 && meters > 0 ? meters / (seconds / 60) : 420
+        let head = String(format: "\"r\":{\"id\":%d,\"origin\":[%.6f,%.6f],\"mode\":\"%@\",\"metersPerMinute\":%.1f,\"wo\":%d,\"fromPhone\":true,\"route\":[],\"turns\":[],\"destination\":",
+                          routeId, route.origin.latitude, route.origin.longitude, route.mode == "car" ? "car" : "moto", pace, route.wristOffsetDeg)
+            + json(String(route.destinationName.prefix(40))) + "}"
+        // Wear Engine refuses messages over 1028 bytes.
+        let limit = 900
+        var parts: [(points: [String], turns: [String], size: Int)] = [(points: [], turns: [], size: head.utf8.count)]
+        func room(for item: String) {
+            if parts[parts.count - 1].size + item.utf8.count + 1 > limit { parts.append((points: [], turns: [], size: 0)) }
+            parts[parts.count - 1].size += item.utf8.count + 1
+        }
+        for p in slim.route {
+            let item = "[\(p[0]),\(p[1])]"
+            room(for: item)
+            parts[parts.count - 1].points.append(item)
+        }
+        for t in turns {
+            let item = "{\"direction\":\(json(t.direction)),\"distance\":\(t.distance),\"at\":\(t.at),\"street\":\(json(t.street))}"
+            room(for: item)
+            parts[parts.count - 1].turns.append(item)
+        }
+        return parts.enumerated().map { k, part in
+            "{\"t\":\"rt\",\"id\":\(routeId),\"k\":\(k),\"n\":\(parts.count),\"p\":[\(part.points.joined(separator: ","))],\"d\":[\(part.turns.joined(separator: ","))]"
+                + (k == 0 ? "," + head : "") + "}"
+        }
+    }
+
+    static func slimRoute(_ route: WatchRoute, roadDetail: Int, lineOnly: Bool) -> WatchRoute {
         var slim = route
         slim.names = []
         slim.green = []
@@ -557,6 +598,12 @@ enum WatchPacker {
             slim.route = keep.map { slim.route[$0] }
         }
 
+        if lineOnly {
+            slim.roads = []
+            slim.water = []
+            return slim
+        }
+
         // Respect roadDetail on initial route payload (no water polygons in Light/Medium to avoid heavy fillStrips).
         let minCls = roadDetail == 0 ? 2 : (roadDetail == 1 ? 1 : 0)
         var roadBudget = roadDetail == 0 ? 45 : (roadDetail == 1 ? 90 : 160)
@@ -587,7 +634,7 @@ enum WatchPacker {
             }
         }
         slim.water = keptWater
-        return messages(for: slim, routeId: routeId)
+        return slim
     }
 
     // MARK: Live Streaming (`pos` & `vp`) & Off-Route / Reroute Geometry

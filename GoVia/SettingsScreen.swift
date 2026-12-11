@@ -401,7 +401,7 @@ private struct GameMode25DSection: View {
         Section {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) {
-                    IconTile(symbol: settings.hdImageMode || settings.bigPictureMode ? "map.fill" : "car.rear.road.lane", color: Theme.teal)
+                    IconTile(symbol: settings.bigPictureMode ? "map.fill" : "car.rear.road.lane", color: Theme.teal)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(L("Chế độ bản đồ đồng hồ", "Watch Map Mode"))
                             .font(.body.weight(.semibold))
@@ -419,7 +419,7 @@ private struct GameMode25DSection: View {
                 .pickerStyle(.segmented)
                 .onChange(of: settings.watchViewMode) { _ in nav.syncWatchSettingsNow() }
 
-                if settings.watchViewMode == .vector2D {
+                if settings.watchViewMode == .vector2D, !settings.textOnly {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(L("Nhịp vẽ bản đồ vector (thử)", "Vector redraw interval (test)"))
                             .font(.subheadline.weight(.semibold))
@@ -434,7 +434,7 @@ private struct GameMode25DSection: View {
                     }
                 }
 
-                if settings.hdImageMode || settings.bigPictureMode {
+                if settings.bigPictureMode {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(L("Loại bản đồ HD", "HD Map Style"))
                             .font(.subheadline.weight(.semibold))
@@ -451,44 +451,6 @@ private struct GameMode25DSection: View {
                         }
                     }
                 }
-
-                if settings.hdImageMode {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(L("Chi tiết bản đồ", "Map Details"))
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.top, 4)
-
-                        Text(L("Chế độ thử gửi ảnh (tạm thời)", "Image send test mode (temporary)"))
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.top, 4)
-                        Picker("", selection: $settings.hdTestMode) {
-                            ForEach(0..<WatchMapSnapshotter.testModes.count, id: \.self) { i in
-                                Text(WatchMapSnapshotter.testModes[i].label).tag(i)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .onChange(of: settings.hdTestMode) { _ in nav.syncWatchSettingsNow() }
-
-                        HStack(spacing: 10) {
-                            HDDetailChip(
-                                title: L("Địa điểm", "POIs"),
-                                symbol: "mappin.and.ellipse",
-                                active: settings.hdShowPOI
-                            ) {
-                                settings.hdShowPOI.toggle()
-                                nav.syncWatchSettingsNow()
-                            }
-                            HDDetailChip(
-                                title: L("Tòa nhà", "Buildings"),
-                                symbol: "building.2.fill",
-                                active: settings.hdShowBuildings
-                            ) {
-                                settings.hdShowBuildings.toggle()
-                                nav.syncWatchSettingsNow()
-                            }
-                        }
-                    }
-                }
             }
             .padding(.vertical, 2)
         } header: {
@@ -499,14 +461,14 @@ private struct GameMode25DSection: View {
 
     private var modeDescription: String {
         switch settings.watchViewMode {
+        case .vector2D where settings.textOnly:
+            return L("Đồng hồ tròn (GT): chỉ hiện chữ và icon hướng rẽ, bản đồ vector sẽ có sau", "Round watch (GT): text and turn sign only, the vector map comes later")
         case .vector2D:
             return L("Vẽ đường vector trực tiếp trên đồng hồ", "Live vector roads drawn on the watch")
         case .cockpit25D:
             return L("Đường cong phối cảnh 2.5D mượt mà & tiết kiệm pin AMOLED (Mặc định)", "Smooth curved 2.5D view & AMOLED battery savings (Default)")
-        case .hdImage2D:
-            return L("iPhone dựng ảnh bản đồ HD gửi sang đồng hồ — chọn \"Tối đơn giản\" để nhẹ & nhanh nhất", "iPhone streams HD map images — choose \"Simple Dark\" for fastest updates")
         case .bigPicture:
-            return L("Thử nghiệm: gửi nguyên một ảnh lớn có tên đường, kéo được bằng ngón tay", "Experimental: one large picture with street names that you can drag")
+            return L("Ảnh bản đồ nét có tên đường do iPhone vẽ, kéo được bằng ngón tay", "Sharp map picture with street names drawn by the iPhone, can be dragged")
         }
     }
 }
@@ -584,34 +546,6 @@ private struct HDMapStyleTile: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
-        }
-        .buttonStyle(.plain)
-    }
-}
-
-private struct HDDetailChip: View {
-    let title: String
-    let symbol: String
-    let active: Bool
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: symbol)
-                    .font(.caption.weight(.semibold))
-                Text(title)
-                    .font(.caption.weight(.medium))
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-            .background(active ? Theme.teal.opacity(0.15) : Color.secondary.opacity(0.10))
-            .foregroundStyle(active ? Theme.teal : .secondary)
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .stroke(active ? Theme.teal : Color.clear, lineWidth: 1.5)
-            )
         }
         .buttonStyle(.plain)
     }

@@ -74,6 +74,7 @@ enum RoutingError: LocalizedError {
 /// switch `baseURL` to your own OSRM/GraphHopper server before publishing widely.
 struct RoutingService {
     var baseURL = URL(string: "https://routing.openstreetmap.de")!
+    var timeout: TimeInterval = 20
 
     /// `heading` (degrees, 0 = north) is the direction the rider is moving. When given, OSRM must
     /// start on a road going that way, so a reroute continues ahead instead of asking for a U-turn.
@@ -212,7 +213,7 @@ struct RoutingService {
     private func download(_ url: URL) async throws -> Data {
         var request = URLRequest(url: url)
         request.setValue(HTTP.userAgent, forHTTPHeaderField: "User-Agent")
-        request.timeoutInterval = 20
+        request.timeoutInterval = timeout
 
         let (data, _) = try await URLSession.shared.data(for: request)
         return data

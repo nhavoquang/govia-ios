@@ -54,9 +54,16 @@ struct MapFeatures {
 private actor TileTemplateCache {
     static let shared = TileTemplateCache()
     private var cachedTemplate: String?
+    private static let key = "map.tileTemplate", dateKey = "map.tileTemplateAt"
 
     func template() async -> String? {
         if let cachedTemplate { return cachedTemplate }
+        // Asking for it costs a round trip before the first street; it changes about once a week.
+        let saved = UserDefaults.standard.string(forKey: Self.key)
+        if let saved, Date().timeIntervalSince1970 - UserDefaults.standard.double(forKey: Self.dateKey) < 86_400 {
+            cachedTemplate = saved
+            return saved
+        }
         guard let url = URL(string: "https://tiles.openfreemap.org/planet") else { return nil }
         var request = URLRequest(url: url)
         request.setValue(HTTP.userAgent, forHTTPHeaderField: "User-Agent")
@@ -66,8 +73,10 @@ private actor TileTemplateCache {
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let tiles = json["tiles"] as? [String],
               let first = tiles.first
-        else { return nil }
+        else { return saved }
         cachedTemplate = first
+        UserDefaults.standard.set(first, forKey: Self.key)
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: Self.dateKey)
         return first
     }
 }
@@ -116,38 +125,105 @@ struct RoadsService {
     /// (about 2.4 km wide) are kept in memory, so neighbouring pictures need no new download.
     /// nil when part of the area could not be loaded (never a half-empty map).
     static func areaFeatures(center: CLLocationCoordinate2D, halfMeters: Double) async -> MapFeatures? {
+        let area = await areaFeatures(center: center, halfMeters: halfMeters, wait: 15)
+        return area.complete ? area.map : nil
+    }
+
+    /// What is at hand after `wait` seconds at most, and whether that is everything. Tiles still on their way go on
+    /// loading for the next picture.
+    static func areaFeatures(center: CLLocationCoordinate2D, halfMeters: Double,
+                             wait: Double) async -> (map: MapFeatures, complete: Bool) {
+        let tiles = tilesAlong([center], marginMeters: halfMeters, zoom: 14, maxTiles: 4)
+        for tile in tiles { Task { _ = await TileStore.shared.tile(tile) } }
+        let deadline = Date().addingTimeInterval(wait)
+        var ready = await TileStore.shared.decoded(tiles)
+        while ready.count < tiles.count, Date() < deadline, !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 30_000_000)
+            ready = await TileStore.shared.decoded(tiles)
+        }
         var out = MapFeatures()
-        for tile in tilesAlong([center], marginMeters: halfMeters, zoom: 14, maxTiles: 4) {
-            guard let t = await DecodedTileCache.shared.tile(tile) else { return nil }
+        for t in ready {
             out.roads += t.unnamedRoads + t.namedRoads
             out.water += t.water
             out.green += t.green
         }
-        return out
+        return (map: out, complete: ready.count == tiles.count)
     }
 
-    private actor DecodedTileCache {
-        static let shared = DecodedTileCache()
+    /// z14 map tiles, shared by the route's map detail and the watch's pictures, so a picture along the route needs no
+    /// download of its own. Each tile is downloaded once, however many ask for it.
+    private actor TileStore {
+        static let shared = TileStore()
+        private var raw: [TileCoord: Data] = [:]
+        private var rawOrder: [TileCoord] = []
+        private var loading: [TileCoord: Task<Data?, Never>] = [:]
         private var tiles: [TileCoord: TileDecoded] = [:]
         private var order: [TileCoord] = []
 
+        func data(_ c: TileCoord) async -> Data? {
+            if let d = raw[c] { return d }
+            if let running = loading[c] { return await running.value }
+            let task = Task { await Self.download(c) }
+            loading[c] = task
+            let d = await task.value
+            loading[c] = nil
+            if let d, raw[c] == nil {
+                raw[c] = d
+                rawOrder.append(c)
+                // About 0.4 MB each in a city.
+                if rawOrder.count > 24 { raw[rawOrder.removeFirst()] = nil }
+            }
+            return d
+        }
+
         func tile(_ c: TileCoord) async -> TileDecoded? {
             if let t = tiles[c] { return t }
+            guard let d = await data(c) else { return nil }
+            if let t = tiles[c] { return t }
+            let t = RoadsService.decodeMVTTile(d, zoom: 14, tx: c.x, ty: c.y)
+            tiles[c] = t
+            order.append(c)
+            if order.count > 9 { tiles[order.removeFirst()] = nil }
+            return t
+        }
+
+        /// Those of `wanted` that are ready to use.
+        func decoded(_ wanted: [TileCoord]) -> [TileDecoded] { wanted.compactMap { tiles[$0] } }
+
+        /// A connection can hang without an error: after 2.5 s the tile is asked for again over a new one.
+        private static func download(_ c: TileCoord) async -> Data? {
             guard let template = await TileTemplateCache.shared.template(),
                   let url = URL(string: template
                     .replacingOccurrences(of: "{z}", with: "14")
                     .replacingOccurrences(of: "{x}", with: "\(c.x)")
                     .replacingOccurrences(of: "{y}", with: "\(c.y)")) else { return nil }
+            return await withTaskGroup(of: Data?.self) { group -> Data? in
+                group.addTask { await fetch(url, session) }
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: 2_500_000_000)
+                    return Task.isCancelled ? nil : await fetch(url, spare)
+                }
+                for await d in group {
+                    if let d { group.cancelAll(); return d }
+                }
+                return nil
+            }
+        }
+
+        private static let session = limited(), spare = limited()
+        private static func limited() -> URLSession {
+            let c = URLSessionConfiguration.default
+            c.timeoutIntervalForRequest = 7
+            c.timeoutIntervalForResource = 14
+            return URLSession(configuration: c)
+        }
+
+        private static func fetch(_ url: URL, _ session: URLSession) async -> Data? {
             var req = URLRequest(url: url)
             req.setValue(HTTP.userAgent, forHTTPHeaderField: "User-Agent")
-            req.timeoutInterval = 7
-            guard let (data, resp) = try? await URLSession.shared.data(for: req),
+            guard let (data, resp) = try? await session.data(for: req),
                   (resp as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty else { return nil }
-            let t = RoadsService.decodeMVTTile(RoadsService.gunzipIfNeeded(data), zoom: 14, tx: c.x, ty: c.y)
-            if tiles[c] == nil { order.append(c) }
-            tiles[c] = t
-            if order.count > 6 { tiles[order.removeFirst()] = nil }
-            return t
+            return RoadsService.gunzipIfNeeded(data)
         }
     }
 
@@ -157,8 +233,7 @@ struct RoadsService {
     }
 
     private func vectorTileFeatures(along route: [CLLocationCoordinate2D], roadRadius: Double) async -> MapFeatures? {
-        guard let origin = route.first,
-              let template = await TileTemplateCache.shared.template() else { return nil }
+        guard let origin = route.first else { return nil }
         let zoom = 14
         let tiles = Self.tilesAlong(route, marginMeters: 350, zoom: zoom, maxTiles: 14)
         guard !tiles.isEmpty else { return nil }
@@ -179,19 +254,9 @@ struct RoadsService {
 
         let fetched = await withTaskGroup(of: (TileCoord, Data)?.self) { group -> [(TileCoord, Data)] in
             for tile in tiles {
-                let urlString = template
-                    .replacingOccurrences(of: "{z}", with: "\(zoom)")
-                    .replacingOccurrences(of: "{x}", with: "\(tile.x)")
-                    .replacingOccurrences(of: "{y}", with: "\(tile.y)")
-                guard let url = URL(string: urlString) else { continue }
                 group.addTask {
-                    var req = URLRequest(url: url)
-                    req.setValue(HTTP.userAgent, forHTTPHeaderField: "User-Agent")
-                    req.timeoutInterval = 7
-                    guard let (data, resp) = try? await URLSession.shared.data(for: req),
-                          (resp as? HTTPURLResponse)?.statusCode == 200,
-                          !data.isEmpty else { return nil }
-                    return (tile, Self.gunzipIfNeeded(data))
+                    guard let d = await TileStore.shared.data(tile) else { return nil }
+                    return (tile, d)
                 }
             }
             var list: [(TileCoord, Data)] = []

@@ -45,20 +45,19 @@ final class WatchSettings: ObservableObject {
     enum WatchViewMode: Int, CaseIterable, Identifiable {
         case vector2D = 0
         case cockpit25D = 1
-        case hdImage2D = 2
+        // 2 was a map of small picture tiles; on the watch it is now the page without a map (`modeOnWatch`).
         case bigPicture = 3
         var id: Int { rawValue }
         var label: String {
             switch self {
             case .vector2D: return L("2D Vector", "2D Vector")
             case .cockpit25D: return "2.5D"
-            case .hdImage2D: return L("2D HD (Ảnh)", "2D HD (Img)")
-            case .bigPicture: return L("Ảnh lớn", "Big image")
+            case .bigPicture: return "2D HD"
             }
         }
     }
 
-    /// Map visual styles for 2D HD (Image) mode on the watch (inspired by GNavi style picker).
+    /// Map visual styles for 2D HD mode on the watch (inspired by GNavi style picker).
     enum HDMapStyle: String, CaseIterable, Identifiable {
         case darkSimple
         case darkModern
@@ -98,7 +97,7 @@ final class WatchSettings: ObservableObject {
     @Published var hudSlRound: CGPoint { didSet { save() } }
     @Published var hudExt1Round: CGPoint { didSet { save() } }
     @Published var hudExt2Round: CGPoint { didSet { save() } }
-    @Published var faceShape: FaceShape { didSet { defaults.set(faceShape.rawValue, forKey: "watch.faceShape") } }
+    @Published var faceShape: FaceShape { didSet { defaults.set(faceShape.rawValue, forKey: "watch.faceShape"); needsSync = true; defaults.set(true, forKey: "watch.needsSync") } }
     @Published var autoStart: Bool { didSet { save() } }
     @Published var vibrate: Bool { didSet { save() } }
     @Published var keepScreenOn: Bool { didSet { save() } }
@@ -114,18 +113,17 @@ final class WatchSettings: ObservableObject {
     @Published var showZoomCtrl: Bool { didSet { save() } }
     /// Dual-Mode: 0 = Live Stream `vp` (default), 1 = Offline City Tiles + Auto-Fallback.
     @Published var mapMode: Int { didSet { save() } }
-    /// Watch navigation display mode: 0 = 2D Vector Canvas, 1 = 2.5D Cockpit (default), 2 = 2D HD Map Image, 3 = big picture sent as a file.
+    /// Watch navigation display mode: 0 = 2D Vector Canvas, 1 = 2.5D Cockpit (default), 3 = 2D HD, map pictures drawn by the iPhone.
     @Published var watchViewMode: WatchViewMode { didSet { save() } }
     @Published var hdMapStyle: HDMapStyle { didSet { save() } }
-    @Published var hdShowPOI: Bool { didSet { save() } }
-    @Published var hdShowBuildings: Bool { didSet { save() } }
-    /// Temporary: how the HD picture is sent (see `WatchMapSnapshotter.testModes`).
-    @Published var hdTestMode: Int { didSet { save() } }
     /// Temporary: 2D vector frame interval on the watch (index into `vecDtTable`; 0 = automatic).
     @Published var vecDt: Int { didSet { save() } }
     static let vecDtTable = [0, 100, 150, 200, 280, 400]
     var gameMode25D: Bool { watchViewMode == .cockpit25D }
-    var hdImageMode: Bool { watchViewMode == .hdImage2D }
+    /// The vector map does not work on round watches (GT) yet: they show the next turn as text and a sign.
+    var textOnly: Bool { watchViewMode == .vector2D && faceShape == .round }
+    /// Which of its pages the watch opens.
+    var modeOnWatch: Int { textOnly ? 2 : watchViewMode.rawValue }
     /// One picture larger than the screen, sent as a file.
     var bigPictureMode: Bool { watchViewMode == .bigPicture }
     /// Wrist Angle Offset in degrees [-90, +90] for comfortable riding angle.
@@ -170,15 +168,14 @@ final class WatchSettings: ObservableObject {
         if let rawMode = defaults.object(forKey: "watch.viewMode") as? Int,
            let parsed = WatchViewMode(rawValue: rawMode) {
             watchViewMode = parsed
+        } else if defaults.object(forKey: "watch.viewMode") as? Int == 2 {
+            watchViewMode = .bigPicture
         } else if let legacy25 = defaults.object(forKey: "watch.g25") as? Bool {
             watchViewMode = legacy25 ? .cockpit25D : .cockpit25D
         } else {
             watchViewMode = .cockpit25D
         }
         hdMapStyle = HDMapStyle(rawValue: defaults.string(forKey: "watch.hdStyle") ?? "") ?? .darkSimple
-        hdShowPOI = defaults.object(forKey: "watch.hdPoi") as? Bool ?? false
-        hdShowBuildings = defaults.object(forKey: "watch.hdBld") as? Bool ?? false
-        hdTestMode = defaults.object(forKey: "watch.hdSendMode") as? Int ?? 1
         vecDt = defaults.integer(forKey: "watch.vecDt")
         wristOffsetDeg = max(-90, min(90, defaults.integer(forKey: "watch.wo")))
         needsSync = defaults.bool(forKey: "watch.needsSync")
@@ -211,9 +208,6 @@ final class WatchSettings: ObservableObject {
         defaults.set(watchViewMode.rawValue, forKey: "watch.viewMode")
         defaults.set(watchViewMode == .cockpit25D, forKey: "watch.g25")
         defaults.set(hdMapStyle.rawValue, forKey: "watch.hdStyle")
-        defaults.set(hdShowPOI, forKey: "watch.hdPoi")
-        defaults.set(hdShowBuildings, forKey: "watch.hdBld")
-        defaults.set(hdTestMode, forKey: "watch.hdSendMode")
         defaults.set(vecDt, forKey: "watch.vecDt")
         defaults.set(wristOffsetDeg, forKey: "watch.wo")
         needsSync = true
@@ -262,7 +256,16 @@ final class WatchSettings: ObservableObject {
         let e2 = faceShape == .round ? hudExt2Round : hudExt2Rect
         let hud = "[\(pm(trip.x)),\(pm(trip.y)),\(pm(sl.x)),\(pm(sl.y)),\(pm(e1.x)),\(pm(e1.y)),\(pm(e2.x)),\(pm(e2.y))]"
         let isGT = roadDetail == .full
-        return "{\"t\":\"cfg\",\"as\":\(autoStart ? 1 : 0),\"vb\":\(vibrate ? 1 : 0),\"ks\":\(keepScreenOn ? 1 : 0),\"zm\":\(zoom.rawValue),\"th\":\"\(theme.rawValue)\",\"lg\":\"\(L10n.code)\",\"ck\":\(showClock ? 1 : 0),\"cr\":\(permille(clockRect)),\"cc\":\(permille(clockRound)),\"wo\":\(wristOffsetDeg),\"m\":\(mapMode),\"g25\":\(watchViewMode.rawValue),\"dt\":\(dynamicFrameIntervalMs),\"smR\":\(dynamicSmoothRadiusM),\"ml\":\(dynamicMaxLabels),\"sb\":\(isGT && showBlocks ? 1 : 0),\"sa\":\(isGT && showAlerts ? 1 : 0),\"sz\":\(isGT && showZoomCtrl ? 1 : 0),\"hud\":\(hud)}"
+        // The same settings as the watch stores them (persist.js): its map page has no room for code that builds this.
+        func pair(_ p: CGPoint) -> String { "\(Int((p.x * 1000).rounded()));\(Int((p.y * 1000).rounded()))" }
+        let stored = [autoStartFields, "\(showClock ? 1 : 0);\(pair(clockRect));\(pair(clockRound))", "0", "\(wristOffsetDeg)",
+                      hud.dropFirst().dropLast().replacingOccurrences(of: ",", with: ";"), "\(modeOnWatch)"].joined(separator: ",")
+        return "{\"t\":\"cfg\",\"as\":\(autoStart ? 1 : 0),\"vb\":\(vibrate ? 1 : 0),\"ks\":\(keepScreenOn ? 1 : 0),\"zm\":\(zoom.rawValue),\"th\":\"\(theme.rawValue)\",\"lg\":\"\(L10n.code)\",\"ck\":\(showClock ? 1 : 0),\"cr\":\(permille(clockRect)),\"cc\":\(permille(clockRound)),\"wo\":\(wristOffsetDeg),\"m\":\(mapMode),\"g25\":\(modeOnWatch),\"dt\":\(dynamicFrameIntervalMs),\"smR\":\(dynamicSmoothRadiusM),\"ml\":\(dynamicMaxLabels),\"sb\":\(isGT && showBlocks ? 1 : 0),\"sa\":\(isGT && showAlerts ? 1 : 0),\"sz\":\(isGT && showZoomCtrl ? 1 : 0),\"hud\":\(hud),\"sv\":\"\(stored)\"}"
+    }
+
+    private var autoStartFields: String {
+        [vibrate ? "1" : "0", keepScreenOn ? "1" : "0", "\(zoom.rawValue)", L10n.code, autoStart ? "1" : "0",
+         theme.rawValue == "light" ? "1" : "0"].joined(separator: ",")
     }
 
     private static func point(_ array: [Any]?) -> CGPoint? {

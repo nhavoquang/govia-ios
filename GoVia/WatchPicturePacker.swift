@@ -9,6 +9,9 @@ import Foundation
 /// - high 4 bits: 0...12 = that many pixels of a palette colour, 13 / 14 / 15 = pixels copied from the row above,
 ///   straight up / one to the left / one to the right.
 /// - low 4 bits: number of pixels - 1. 15 means 16 plus the following bytes; a byte of 255 says one more byte follows.
+///
+/// Those bytes are then Huffman coded, which saves about 30 %. The first message starts with the code length of each of
+/// the 256 byte values (4 bits each); every message goes on with its number of coded bytes (2 bytes) and their codes.
 enum WatchPicturePacker {
     /// With base64 and the JSON around it a message stays under Wear Engine's limit (1028 bytes are refused).
     static let bytesPerMessage = 700
@@ -16,24 +19,87 @@ enum WatchPicturePacker {
     /// - Parameter pixels: palette numbers (0...12), row by row. `width` and `height` are even.
     static func pack(_ pixels: [UInt8], width: Int, height: Int) -> [Data] {
         let w = width / 2 + 1, h = height / 2 + 1
-        var messages: [Data] = []
-        var current = Data()
+        var all: [[UInt8]] = []
         for piece in 0..<4 {
             let x0 = (piece % 2) * (w - 2), y0 = (piece / 2) * (h - 2)
             var part: [UInt8] = []
             part.reserveCapacity(w * h)
             for y in y0..<(y0 + h) { part += pixels[(y * width + x0)..<(y * width + x0 + w)] }
-            for run in runs(part, width: w) {
-                // A run is never split over two messages.
-                if current.count + run.count > bytesPerMessage {
-                    messages.append(current)
-                    current = Data()
-                }
-                current.append(contentsOf: run)
+            all += runs(part, width: w)
+        }
+        return coded(all)
+    }
+
+    /// The watch looks codes up in a table of 2^maxBits entries.
+    private static let maxBits = 10
+
+    private static func coded(_ runs: [[UInt8]]) -> [Data] {
+        var count = [Int](repeating: 0, count: 256)
+        for run in runs { for b in run { count[Int(b)] += 1 } }
+        let lengths = codeLengths(count)
+        // Codes in order of length, then of value, each the next free one: the watch fills its table the same way.
+        var codes = [Int](repeating: 0, count: 256), next = 0
+        for l in 1...maxBits {
+            for v in 0..<256 where lengths[v] == l {
+                codes[v] = next >> (maxBits - l)
+                next += 1 << (maxBits - l)
             }
         }
-        if !current.isEmpty { messages.append(current) }
+        var messages: [Data] = []
+        var bytes: [UInt8] = stride(from: 0, to: 256, by: 2).map { UInt8(lengths[$0] << 4 | lengths[$0 + 1]) }
+        var bits = 0, held = 0, number = 0, countAt = 0
+        func open() {
+            countAt = bytes.count
+            bytes += [0, 0]
+        }
+        func close() {
+            if held > 0 { bytes.append(UInt8((bits << (8 - held)) & 255)) }
+            bytes[countAt] = UInt8(number >> 8)
+            bytes[countAt + 1] = UInt8(number & 255)
+            messages.append(Data(bytes))
+            bytes = []
+            bits = 0; held = 0; number = 0
+        }
+        open()
+        for run in runs {
+            // A run is never split over two messages.
+            let size = run.reduce(0) { $0 + lengths[Int($1)] }
+            if bytes.count * 8 + held + size > bytesPerMessage * 8 {
+                close()
+                open()
+            }
+            for b in run {
+                bits = bits << lengths[Int(b)] | codes[Int(b)]
+                held += lengths[Int(b)]
+                number += 1
+                while held >= 8 {
+                    held -= 8
+                    bytes.append(UInt8((bits >> held) & 255))
+                }
+                bits &= (1 << held) - 1
+            }
+        }
+        close()
         return messages
+    }
+
+    /// Huffman code lengths of at most `maxBits`; 0 for values that do not occur.
+    private static func codeLengths(_ count: [Int]) -> [Int] {
+        var weight = count
+        while true {
+            var lengths = [Int](repeating: 0, count: 256)
+            var nodes = weight.indices.filter { weight[$0] > 0 }.map { (w: weight[$0], values: [$0]) }
+            if nodes.count == 1 { lengths[nodes[0].values[0]] = 1 }
+            while nodes.count > 1 {
+                nodes.sort { $0.w > $1.w }
+                let a = nodes.removeLast(), b = nodes.removeLast()
+                for v in a.values + b.values { lengths[v] += 1 }
+                nodes.append((w: a.w + b.w, values: a.values + b.values))
+            }
+            if (lengths.max() ?? 0) <= maxBits { return lengths }
+            // Flatter weights give shorter codes for the rare values.
+            weight = weight.map { $0 > 0 ? $0 / 2 + 1 : 0 }
+        }
     }
 
     /// The shortest list of runs for one piece, found from the last pixel backwards.

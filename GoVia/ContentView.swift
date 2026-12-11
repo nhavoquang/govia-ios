@@ -8,6 +8,7 @@ struct ContentView: View {
     @StateObject private var location = LocationManager()
     @StateObject private var nav = NavModel()
     @ObservedObject private var proStore = ProStore.shared
+    @Environment(\.scenePhase) private var scenePhase
     @State private var tab: AppTab = .map
     @State private var keyboardUp = false
     @AppStorage("defaultMode") private var defaultMode = TravelMode.moto.rawValue
@@ -46,7 +47,9 @@ struct ContentView: View {
         .tint(Theme.teal)
         .animation(.easeInOut(duration: 0.2), value: keyboardUp)
         .animation(.easeInOut(duration: 0.18), value: tab)
+        .onChange(of: scenePhase) { nav.appActive($0 == .active) }
         .onAppear {
+            nav.appActive(true)
             location.start()
             if let mode = TravelMode(rawValue: defaultMode) { nav.mode = mode }
         }

@@ -11,17 +11,18 @@ enum WatchPictureRenderer {
         /// Size on the watch, in screen pixels.
         let width: Int
         let height: Int
+        /// False when some street data was missing.
+        let complete: Bool
         var byteCount: Int { stream.reduce(0) { $0 + $1.count } }
     }
 
     /// At 2 a picture took 4 to 6 s to arrive, and after a few of them the watch had no memory left to show the next.
     static let fullScale = 3
-    static let quickScale = 6
 
     private struct Road { let cls: Int; let name: String; let pts: [CGPoint] }
 
     private struct Palette {
-        let land, water, green, minor, major, text, halo, route, routeEdge: UIColor
+        let land, water, green, minor, major, text, halo, route, routeEdge, passed: UIColor
         let hasGreen: Bool
         /// Every colour once, as 0xRRGGBB.
         let all: [Int]
@@ -42,6 +43,8 @@ enum WatchPictureRenderer {
             halo = light ? c(0xFFFFFF) : c(0x101217)
             route = c(0x1E7BFF)
             routeEdge = light ? c(0x0B4FB3) : c(0xFFFFFF)
+            // Also the colour of the dots the watch draws behind its arrow (navpic.css).
+            passed = c(0x9AA3AF)
             hasGreen = modern
             all = seen
         }
@@ -49,15 +52,20 @@ enum WatchPictureRenderer {
 
     /// - Parameter metersPerPixel: metres per *screen* pixel. `width` and `height` are screen pixels too.
     /// - Parameter scale: the picture has 1/`scale` of the screen's pixels and the watch enlarges it. `fullScale` is the
-    ///   normal picture; `quickScale` is a coarse one without street names that goes along with the route.
+    ///   normal picture.
+    /// - Parameter passed: the part of the route already travelled, drawn grey under the rest.
+    /// - Parameter wait: how long to wait for street data. With `partial` the picture is then drawn with what is there.
     static func render(center: CLLocationCoordinate2D, headingDeg: Double, metersPerPixel: Double,
                        width: Int, height: Int, style: WatchSettings.HDMapStyle,
-                       route: [CLLocationCoordinate2D], scale: Int = fullScale) async -> Output? {
+                       route: [CLLocationCoordinate2D], passed: [CLLocationCoordinate2D] = [],
+                       scale: Int = fullScale, wait: Double = 10, partial: Bool = false) async -> Output? {
         // Even numbers of pixels: the watch holds the picture as 2x2 equal pieces.
         let w = (width / scale + 1) / 2 * 2, h = (height / scale + 1) / 2 * 2
         let mpp = metersPerPixel * Double(scale)
         let halfDiagonalM = hypot(Double(w), Double(h)) / 2 * mpp
-        guard let map = await RoadsService.areaFeatures(center: center, halfMeters: halfDiagonalM + 30) else { return nil }
+        let area = await RoadsService.areaFeatures(center: center, halfMeters: halfDiagonalM + 30, wait: wait)
+        guard area.complete || partial else { return nil }
+        let map = area.map
 
         let unit = CGFloat(1) / CGFloat(scale)
         let colors = Palette(style)
@@ -82,15 +90,19 @@ enum WatchPictureRenderer {
             Road(cls: min(max($0.cls, 0), 3), name: $0.name ?? "", pts: $0.points.map(project))
         }
         // Only the segments of a long route that pass near the picture.
-        var routeParts: [[CGPoint]] = []
         let nearby = visible.insetBy(dx: -CGFloat(w), dy: -CGFloat(h))
-        var joined = false
-        for i in 1..<max(route.count, 1) {
-            let a = project(route[i - 1]), b = project(route[i])
-            guard clip(a, b, nearby) != nil else { joined = false; continue }
-            if joined { routeParts[routeParts.count - 1].append(b) } else { routeParts.append([a, b]) }
-            joined = true
+        func parts(_ line: [CLLocationCoordinate2D]) -> [[CGPoint]] {
+            var out: [[CGPoint]] = []
+            var joined = false
+            for i in 1..<max(line.count, 1) {
+                let a = project(line[i - 1]), b = project(line[i])
+                guard clip(a, b, nearby) != nil else { joined = false; continue }
+                if joined { out[out.count - 1].append(b) } else { out.append([a, b]) }
+                joined = true
+            }
+            return out
         }
+        let routeParts = parts(route), passedParts = parts(passed)
 
         let fmt = UIGraphicsImageRendererFormat()
         fmt.scale = 1
@@ -112,24 +124,25 @@ enum WatchPictureRenderer {
             let widths: [CGFloat] = [4, 7, 11, 15]
             for cls in 0...3 {
                 cg.setStrokeColor((cls >= 2 ? colors.major : colors.minor).cgColor)
-                // Thinner than a pixel, small streets of the coarse picture would turn into dots.
+                // Thinner than a pixel, small streets would turn into dots.
                 cg.setLineWidth(max(1.2, widths[cls] * unit))
                 for r in roads where r.cls == cls {
                     if let p = path(r.pts, closed: false) { cg.addPath(p); cg.strokePath() }
                 }
             }
-            func strokeRoute(_ color: UIColor, _ lineWidth: CGFloat) {
+            func strokeRoute(_ lines: [[CGPoint]], _ color: UIColor, _ lineWidth: CGFloat) {
                 cg.setStrokeColor(color.cgColor)
                 cg.setLineWidth(lineWidth * unit)
-                for part in routeParts { if let p = path(part, closed: false) { cg.addPath(p); cg.strokePath() } }
+                for part in lines { if let p = path(part, closed: false) { cg.addPath(p); cg.strokePath() } }
             }
-            strokeRoute(colors.routeEdge, 15)
-            strokeRoute(colors.route, 10)
-            if scale <= fullScale { drawNames(cg, roads: roads, size: size, unit: unit, colors: colors) }
+            strokeRoute(passedParts, colors.passed, 15)
+            strokeRoute(routeParts, colors.routeEdge, 15)
+            strokeRoute(routeParts, colors.route, 10)
+            drawNames(cg, roads: roads, size: size, unit: unit, colors: colors)
         }
         guard let pixels = paletteNumbers(image, width: w, height: h, palette: colors.all) else { return nil }
         return Output(stream: WatchPicturePacker.pack(pixels, width: w, height: h), palette: colors.all,
-                      width: w * scale, height: h * scale)
+                      width: w * scale, height: h * scale, complete: area.complete)
     }
 
     // MARK: - Street names
