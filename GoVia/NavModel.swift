@@ -131,6 +131,11 @@ final class NavModel: ObservableObject {
     private var picNumber = UserDefaults.standard.integer(forKey: "watch.picNumber")
     /// Measured time to draw and send one picture.
     private var picTransferS = 5.0
+    /// The watch's answer to the picture on its way: shown or not, and the messages it wants again.
+    private var picAnswer: (id: Int, ok: Bool)?
+    private var picWanted: (id: Int, messages: [Int])?
+    /// Riding fast with the map zoomed in: pictures show more road, or they could not keep up.
+    private var picWide = false
     private var picRetryAt = Date.distantPast
     private var imgRouteIdx = 0
     private var imgRouteCount = 0
@@ -232,6 +237,10 @@ final class NavModel: ObservableObject {
             if let loc = lastLiveLocation ?? keepAlive.lastLocation {
                 streamWatchLocation(loc, force: true)
             }
+        case "pok":
+            if let id = object["id"] as? Int { picAnswer = (id: id, ok: (object["e"] as? Int ?? 0) == 0) }
+        case "pre":
+            if let id = object["id"] as? Int, let list = object["m"] as? [Int] { picWanted = (id: id, messages: list) }
         case "arrived":
             sendStatus = L("Đồng hồ báo đã đến nơi.", "The watch says you have arrived.")
             endWatchTrip()
@@ -769,8 +778,14 @@ final class NavModel: ObservableObject {
         }
         guard picTask == nil, Date() >= picRetryAt else { return }
         let screen = WatchMapSnapshotter.screenSize(round: watchSettings.faceShape == .round)
+        let kmh = speed * 3.6, wide = watchSettings.zoom == .near && kmh > (picWide ? 38 : 46)
+        if wide != picWide {
+            picWide = wide
+            picPlan = nil
+        }
+        let visible = WatchMapSnapshotter.visibleHeightM(watchSettings.zoom)
         let geometry = WatchPicturePlan.Geometry(screenWidth: screen.w, screenHeight: screen.h,
-                                                 visibleHeightM: WatchMapSnapshotter.visibleHeightM(watchSettings.zoom))
+                                                 visibleHeightM: wide ? WatchMapSnapshotter.visibleHeightM(.medium) : visible)
         let m = WatchTileGrid.metersPerDegree
         let center: CLLocationCoordinate2D
         let pictureHeading: Double
@@ -820,8 +835,7 @@ final class NavModel: ObservableObject {
                                Int((geometry.metersPerPixel * 1000).rounded()), picture.width, picture.height, Int(start))
             let messages = WatchPicturePacker.messages(id: number, stream: picture.stream, palette: picture.palette, place: place)
             let sendBegan = Date()
-            // The watch shows the picture by itself once it has every message.
-            let sent = await self.watchLink.sendPicture(messages, tag: "P\(number)")
+            let sent = await self.deliverPicture(number, messages)
             let sentMs = Int(Date().timeIntervalSince(sendBegan) * 1000)
             // A new route or setting came in meanwhile: this picture is no longer wanted.
             guard session == self.picSession, self.lastImgCoord != nil else { return }
@@ -832,6 +846,28 @@ final class NavModel: ObservableObject {
             self.picTransferS = min(15, 0.6 * self.picTransferS + 0.4 * Date().timeIntervalSince(began))
             self.watchLink.diag("picture P\(number) \(picture.byteCount) B in \(messages.count) messages, drawn \(drawnMs) ms, sent \(sentMs) ms")
         }
+    }
+
+    /// Sends a picture and waits until the watch says it shows it: it unpacks more slowly than messages arrive, and a
+    /// message can get lost. The next picture may only start after that.
+    private func deliverPicture(_ number: Int, _ messages: [String]) async -> Bool {
+        picAnswer = nil
+        picWanted = nil
+        guard await watchLink.sendPicture(messages, tag: "P\(number)") else { return false }
+        let deadline = Date().addingTimeInterval(15)
+        // `lastImgCoord` is nil once a new route or setting makes this picture useless.
+        while Date() < deadline, lastImgCoord != nil {
+            if let answer = picAnswer, answer.id == number { return answer.ok }
+            if let wanted = picWanted, wanted.id == number {
+                picWanted = nil
+                // Piece 0 is the second message.
+                let again = wanted.messages.filter { $0 >= 0 && $0 + 1 < messages.count }.map { messages[$0 + 1] }
+                watchLink.diag("picture P\(number): the watch asks for \(again.count) messages again")
+                if !again.isEmpty, !(await watchLink.sendPicture(again, tag: "P\(number)+")) { return false }
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return false
     }
 
     /// Plans the same picture again after a short pause and tells the watch's log why.

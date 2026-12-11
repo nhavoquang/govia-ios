@@ -4,7 +4,8 @@ import Foundation
 /// and tested without the iOS SDK. The watch's decoder is `common/pic_decode.js`; change both together.
 ///
 /// The watch's image view only reads LiteOS `.bin` files (it cannot open JPG or PNG), so the watch writes those itself
-/// from this compact form. The picture is cut into 2x2 pieces, left to right, top to bottom, all in one byte stream:
+/// from this compact form. The picture is cut into 2x2 pieces, left to right, top to bottom, all in one byte stream.
+/// Neighbouring pieces share two rows or columns, so no gap shows between them when the watch turns the map:
 /// - high 4 bits: 0...12 = that many pixels of a palette colour, 13 / 14 / 15 = pixels copied from the row above,
 ///   straight up / one to the left / one to the right.
 /// - low 4 bits: number of pixels - 1. 15 means 16 plus the following bytes; a byte of 255 says one more byte follows.
@@ -14,11 +15,11 @@ enum WatchPicturePacker {
 
     /// - Parameter pixels: palette numbers (0...12), row by row. `width` and `height` are even.
     static func pack(_ pixels: [UInt8], width: Int, height: Int) -> [Data] {
-        let w = width / 2, h = height / 2
+        let w = width / 2 + 1, h = height / 2 + 1
         var messages: [Data] = []
         var current = Data()
         for piece in 0..<4 {
-            let x0 = (piece % 2) * w, y0 = (piece / 2) * h
+            let x0 = (piece % 2) * (w - 2), y0 = (piece / 2) * (h - 2)
             var part: [UInt8] = []
             part.reserveCapacity(w * h)
             for y in y0..<(y0 + h) { part += pixels[(y * width + x0)..<(y * width + x0 + w)] }
@@ -84,7 +85,7 @@ enum WatchPicturePacker {
     /// The messages for one picture: first its place and colours, then the numbered pieces of the stream.
     static func messages(id: Int, stream: [Data], palette: [Int], place: String) -> [String] {
         let colors = palette.map { String(format: "%06x", $0) }.joined()
-        return ["{\"t\":\"pic\",\"id\":\(id),\"n\":\(stream.count),\"p\":\"\(colors)\",\(place)}"]
+        return ["{\"t\":\"pic\",\"id\":\(id),\"n\":\(stream.count),\"v\":1,\"p\":\"\(colors)\",\(place)}"]
             + stream.enumerated().map { "{\"t\":\"pc\",\"id\":\(id),\"i\":\($0.offset),\"d\":\"\($0.element.base64EncodedString())\"}" }
     }
 }
