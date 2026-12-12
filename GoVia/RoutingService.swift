@@ -46,6 +46,8 @@ enum RouteSource: String {
     case osm
     case apple
     case valhalla
+    /// Valhalla on the FOSSGIS server (no offline map).
+    case valhallaOnline
 }
 
 struct RouteResult {
@@ -75,6 +77,28 @@ enum RoutingError: LocalizedError {
 struct RoutingService {
     var baseURL = URL(string: "https://routing.openstreetmap.de")!
     var timeout: TimeInterval = 20
+    /// FOSSGIS's Valhalla server, used before OSRM when the offline map is not there: it has a real motorbike
+    /// profile ("motorcycle"), so alleys marked "motorcycles only" are used and a route starts on the rider's own
+    /// alley. OSRM has only car, bike and foot, and routed motorbikes as cars.
+    var valhallaURL = URL(string: "https://valhalla1.openstreetmap.de/route")!
+
+    /// Routes from the Valhalla server; throws when it is down, busy or finds nothing (then OSRM is asked).
+    private func onlineValhalla(from start: CLLocationCoordinate2D, to end: CLLocationCoordinate2D,
+                                via vias: [(CLLocationCoordinate2D, Double)] = [], mode: TravelMode,
+                                heading: Double?, alternates: Int) async throws -> [RouteResult] {
+        var request = URLRequest(url: valhallaURL)
+        request.httpMethod = "POST"
+        request.httpBody = Data(ValhallaRouter.buildRequestJSON(from: start, to: end, via: vias, mode: mode,
+                                                                heading: heading, alternates: alternates).utf8)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue(HTTP.userAgent, forHTTPHeaderField: "User-Agent")
+        // Not long: OSRM is still there.
+        request.timeoutInterval = 8
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200, let text = String(data: data, encoding: .utf8)
+        else { throw RoutingError.noRoute }
+        return try ValhallaRouter.parseAll(text).map { var r = $0; r.source = .valhallaOnline; return r }
+    }
 
     /// `heading` (degrees, 0 = north) is the direction the rider is moving. When given, OSRM must
     /// start on a road going that way, so a reroute continues ahead instead of asking for a U-turn.
@@ -87,6 +111,12 @@ struct RoutingService {
             if let offline = try? await ValhallaRouter.shared.route(from: start, to: end, mode: mode, heading: heading) {
                 return Self.calibrateVietnamDuration(offline, mode: mode)
             }
+        }
+        if let heading, let online = try? await onlineValhalla(from: start, to: end, mode: mode, heading: heading, alternates: 0).first {
+            return Self.calibrateVietnamDuration(online, mode: mode)
+        }
+        if let online = try? await onlineValhalla(from: start, to: end, mode: mode, heading: nil, alternates: 0).first {
+            return Self.calibrateVietnamDuration(online, mode: mode)
         }
         if let heading {
             do {
@@ -116,6 +146,10 @@ struct RoutingService {
                 return Self.filterReasonableAlternatives(calibrated)
             }
         }
+        if let online = try? await onlineValhalla(from: start, to: end, mode: mode, heading: nil, alternates: 2),
+           !online.isEmpty {
+            return Self.filterReasonableAlternatives(online.map { Self.calibrateVietnamDuration($0, mode: mode) })
+        }
         guard let url = Self.url(base: baseURL, from: start, to: end, mode: mode, heading: nil, alternatives: true)
         else { throw RoutingError.noRoute }
         let raw = try Self.parseAll(try await download(url))
@@ -135,6 +169,9 @@ struct RoutingService {
             if let offline = try? await ValhallaRouter.shared.route(from: start, to: end, via: vias, mode: mode) {
                 return Self.calibrateVietnamDuration(offline, mode: mode)
             }
+        }
+        if let online = try? await onlineValhalla(from: start, to: end, via: vias, mode: mode, heading: nil, alternates: 0).first {
+            return Self.calibrateVietnamDuration(online, mode: mode)
         }
         guard let url = Self.viaURL(base: baseURL, from: start, to: end, via: vias, mode: mode)
         else { throw RoutingError.noRoute }

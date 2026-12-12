@@ -51,6 +51,10 @@ final class NavModel: ObservableObject {
     @Published var isSearching = false
 
     @Published var sendStatus: String?
+    /// From "Send to watch" until the watch has its first map picture (big picture mode).
+    @Published var watchMapLoading = false
+    /// A region whose offline map is worth offering (motorbike routes are best with it); asked once per region.
+    @Published var offerOfflineRegion: OfflineMapManager.RegionID?
     @Published var isSending = false
 
     private let routing = RoutingService()
@@ -374,6 +378,7 @@ final class NavModel: ObservableObject {
     }
 
     private func endWatchTrip() {
+        watchMapLoading = false
         simulator.stop()
         watchNavigating = false
         activeWatchRouteId = nil
@@ -469,9 +474,8 @@ final class NavModel: ObservableObject {
             // on a road next to theirs. Shown at the start, never taken for a wrong turn.
             var approaching = false
             if !joinedRoute {
-                let here = WatchPacker.project(location.coordinate, origin: wRoute.origin)
-                let fromStart = hypot(here.0 - Double(wRoute.route[0][0]), here.1 - Double(wRoute.route[0][1]))
-                if snap.dist <= 15 { joinedRoute = true } else if fromStart <= 300 { approaching = true }
+                // More than 100 m from the route is off it, as anywhere else: a new route is asked from where they are.
+                if snap.dist <= 15 { joinedRoute = true } else if snap.dist <= 100 && traveledM < 150 { approaching = true }
             }
             snappedTraveledM = approaching ? 0 : Int(traveledM.rounded())
             if let nextTurn = wRoute.turns.first(where: { cum[min(max(0, $0.at), cum.count - 1)] > traveledM + 2.0 }) ?? wRoute.turns.last {
@@ -790,7 +794,7 @@ final class NavModel: ObservableObject {
                     await self.pictureFailed(number, start: start, session: session, why: "FIRST")
                     return
                 }
-                self.picFirst = false
+                self.picFirst = false; self.watchMapLoading = false
                 self.watchLink.diag("first picture P\(number) \(opening.byteCount) B in \(messages.count) messages, streets \(opening.complete)")
                 number = self.nextPictureNumber()
             }
@@ -824,7 +828,7 @@ final class NavModel: ObservableObject {
                     await self.pictureFailed(job.number, start: job.start, session: session, why: "SEND \(sentMs)ms")
                     return
                 }
-                self.picFirst = false
+                self.picFirst = false; self.watchMapLoading = false
                 self.picTransferS = min(15, 0.6 * self.picTransferS + 0.4 * (Double(job.drawnMs + sentMs) / 1000))
                 self.watchLink.diag("picture P\(job.number) in \(job.messages.count) messages, drawn \(job.drawnMs) ms, sent \(sentMs) ms")
                 guard let n = await ahead.value, session == self.picSession, self.lastImgCoord != nil else { return }
@@ -1372,7 +1376,7 @@ final class NavModel: ObservableObject {
             do {
                 // A new trip offers a few routes to choose from; a reroute mid-trip takes the
                 // best one at once (keeping the rider's heading), since nobody is looking at the phone.
-                let results: [RouteResult]
+                var results: [RouteResult]
                 if isReroute {
                     results = [try await routeWithRetry(from: start, to: destination, mode: mode,
                                                         heading: heading, attempts: 4)]
@@ -1380,7 +1384,9 @@ final class NavModel: ObservableObject {
                     results = try await routing.routes(from: start, to: destination, mode: mode)
                 }
                 if Task.isCancelled { return }
+                results = results.map { Self.joined($0, from: start) }
                 setAlternatives(results)
+                if !isReroute { offerOfflineMap(near: start, mode: mode) }
                 isRouting = false
                 if !isReroute {
                     let version = alternativesVersion
@@ -1632,6 +1638,14 @@ final class NavModel: ObservableObject {
         routeCounter += 1
         VoiceGuidance.shared.reset()
         let routeId = routeCounter
+        if watchSettings.bigPictureMode {
+            watchMapLoading = true
+            // Never left spinning: after 90 s the watch has a picture or says why not.
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 90_000_000_000)
+                if self?.routeCounter == routeId { self?.watchMapLoading = false }
+            }
+        }
         // Settings go first so the watch applies the theme and zoom before drawing the route;
         // slimMessages sends a tiny initial payload (~5-8 packets, <1.5 s) so long routes never OOM
         // the watch, and {"t":"done"} triggers immediate start while live `pos`+`vp` stream ahead.
@@ -1763,6 +1777,34 @@ final class NavModel: ObservableObject {
         usedDefaultStart = false
         return nil
         #endif
+    }
+
+    /// Offers the offline map of the rider's region once, for motorbike routes: it routes motorbikes fastest and
+    /// without a connection.
+    private func offerOfflineMap(near start: CLLocationCoordinate2D, mode: TravelMode) {
+        guard mode == .moto, !ValhallaRouter.shared.isAvailable,
+              let region = OfflineMapManager.RegionID.allCases.first(where: { $0.contains(start) }),
+              !OfflineMapManager.isInstalledOnDisk(region) else { return }
+        let key = "offline.offered.\(region.rawValue)"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        offerOfflineRegion = region
+    }
+
+    /// When the router began the route away from the rider (on a road it does not know or may not use), the route
+    /// starts at the rider: a straight piece to where the router began it. The phone, the watch and the off-route check
+    /// then agree that the rider is on the route.
+    static func joined(_ r: RouteResult, from start: CLLocationCoordinate2D) -> RouteResult {
+        guard let first = r.coordinates.first else { return r }
+        let gap = CLLocation(latitude: start.latitude, longitude: start.longitude)
+            .distance(from: CLLocation(latitude: first.latitude, longitude: first.longitude))
+        guard gap > 25, gap < 300 else { return r }
+        var out = r
+        out.coordinates.insert(start, at: 0)
+        out.distance += gap
+        out.duration += gap / 4
+        if !out.turns.isEmpty { out.turns[0].distance += gap }
+        return out
     }
 
     static func kb(_ bytes: Int) -> String {

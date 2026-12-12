@@ -20,7 +20,36 @@ struct ContentView: View {
     var body: some View {
         ZStack(alignment: .bottom) {
             // The map stays alive under the other tabs, so it keeps its camera and route.
-            MapScreen(nav: nav, location: location, keyboardUp: $keyboardUp, openWatch: { tab = .watch })
+            MapScreen(nav: nav, location: location, keyboardUp: $keyboardUp, openWatch: { tab = .watch },
+                      openSettings: { tab = .settings })
+                .overlay(alignment: .bottom) {
+                    // The watch's map pictures take a while: say so here, so nobody just waits at the watch.
+                    if tab == .map && nav.watchMapLoading && !keyboardUp {
+                        HStack(spacing: 8) {
+                            ProgressView()
+                            Text(L("Đang gửi bản đồ lên đồng hồ…", "Sending the map to the watch…"))
+                                .font(.footnote.weight(.semibold))
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.bottom, 250)
+                        .transition(.opacity)
+                    }
+                }
+                .alert(L("Tải bản đồ cho xe máy?", "Download the motorbike map?"),
+                       isPresented: Binding(get: { nav.offerOfflineRegion != nil }, set: { if !$0 { nav.offerOfflineRegion = nil } })) {
+                    Button(L("Tải về", "Download")) {
+                        if let region = nav.offerOfflineRegion {
+                            OfflineMapManager.shared.preferOffline = true
+                            OfflineMapManager.shared.startDownload(region: region)
+                        }
+                        nav.offerOfflineRegion = nil
+                    }
+                    Button(L("Để sau", "Later"), role: .cancel) { nav.offerOfflineRegion = nil }
+                } message: {
+                    Text(L("Bản đồ \(nav.offerOfflineRegion?.displayName ?? "") giúp tìm đường xe máy nhanh hơn, đi được các kiệt, hẻm và dùng được khi mất mạng. Có thể xoá trong Cài đặt.",
+                           "The \(nav.offerOfflineRegion?.displayName ?? "") map routes motorbikes faster, through alleys, and without a connection. You can delete it in Settings."))
+                }
 
             if tab == .map && routeSimEnabled && nav.route != nil && !keyboardUp {
                 RouteSimulatorPanel(sim: nav.simulator)
@@ -197,6 +226,7 @@ struct MapScreen: View {
     @ObservedObject private var favStore = FavoriteStore.shared
     @Binding var keyboardUp: Bool
     var openWatch: () -> Void
+    var openSettings: () -> Void = {}
 
     @State private var recenterToken = 0
     @State private var isFollowingUser = false
@@ -658,6 +688,17 @@ struct MapScreen: View {
                 }
 
                 PhoneGuidanceStatus(guidance: nav.guidance)
+
+                // Online, motorbikes are routed as cars: alleys marked "motorcycles only" are left out.
+                if nav.mode == .moto && !ValhallaRouter.shared.isAvailable {
+                    Button(action: openSettings) {
+                        Label(L("Tải bản đồ offline để xe máy đi được các kiệt, hẻm", "Download the offline map so motorbikes can use alleys"),
+                              systemImage: "arrow.down.circle")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.tint)
+                }
 
                 if let status = nav.sendStatus {
                     Label(status, systemImage: "info.circle")

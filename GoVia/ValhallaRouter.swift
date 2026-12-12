@@ -153,11 +153,12 @@ final class ValhallaRouter: @unchecked Sendable {
         switch mode {
         case .moto:
             // Vietnam motorbike profile: avoid expressways (cao tốc), allow urban streets & alleys.
-            costing = "motor_scooter"
+            // "motorcycle", not "motor_scooter": Vietnamese alleys are often tagged motor_vehicle=no + motorcycle=yes,
+            // and motor_scooter follows the moped tags, so it left those alleys out (and started routes beside the rider).
+            costing = "motorcycle"
             costingOptions = [
-                "motor_scooter": [
+                "motorcycle": [
                     "use_highways": 0.0,
-                    "use_primary": 0.65,
                     "top_speed": 60,
                     "use_ferry": 0.5
                 ]
