@@ -86,8 +86,10 @@ enum WatchPictureRenderer {
             if closed { p.closeSubpath() }
             return p.boundingBox.insetBy(dx: -1, dy: -1).intersects(visible) ? p : nil
         }
-        let roads: [Road] = map.roads.map {
-            Road(cls: min(max($0.cls, 0), 3), name: $0.name ?? "", pts: $0.points.map(project))
+        // No service roads and alleys: the route itself is drawn whatever it is, and the small streets around made the
+        // picture about a quarter bigger (more messages, longer to unpack on the watch) for little use while riding.
+        let roads: [Road] = map.roads.compactMap {
+            $0.cls < 1 ? nil : Road(cls: min($0.cls, 3), name: $0.name ?? "", pts: $0.points.map(project))
         }
         // Only the segments of a long route that pass near the picture.
         let nearby = visible.insetBy(dx: -CGFloat(w), dy: -CGFloat(h))
@@ -110,6 +112,9 @@ enum WatchPictureRenderer {
         fmt.preferredRange = .standard
         let image = UIGraphicsImageRenderer(size: size, format: fmt).image { ctx in
             let cg = ctx.cgContext
+            // Hard edges: the picture is cut down to a few colours anyway, and soft edges turned into stray pixels of
+            // other colours there, which pack badly (about a quarter more bytes). Names keep theirs.
+            cg.setShouldAntialias(false)
             cg.setFillColor(colors.land.cgColor)
             cg.fill(CGRect(origin: .zero, size: size))
             if colors.hasGreen {
@@ -124,8 +129,8 @@ enum WatchPictureRenderer {
             let widths: [CGFloat] = [4, 7, 11, 15]
             for cls in 0...3 {
                 cg.setStrokeColor((cls >= 2 ? colors.major : colors.minor).cgColor)
-                // Thinner than a pixel, small streets would turn into dots.
-                cg.setLineWidth(max(1.2, widths[cls] * unit))
+                // Thinner than a pixel and with hard edges, small streets would break up.
+                cg.setLineWidth(max(1.5, widths[cls] * unit))
                 for r in roads where r.cls == cls {
                     if let p = path(r.pts, closed: false) { cg.addPath(p); cg.strokePath() }
                 }
@@ -138,6 +143,7 @@ enum WatchPictureRenderer {
             strokeRoute(passedParts, colors.passed, 15)
             strokeRoute(routeParts, colors.routeEdge, 15)
             strokeRoute(routeParts, colors.route, 10)
+            cg.setShouldAntialias(true)
             drawNames(cg, roads: roads, size: size, unit: unit, colors: colors)
         }
         guard let pixels = paletteNumbers(image, width: w, height: h, palette: colors.all) else { return nil }

@@ -823,26 +823,46 @@ final class NavModel: ObservableObject {
                 place: Self.picturePlace(picture, center: center, heading: pictureHeading, geometry: geometry, start: start,
                                          path: road.path(from: center)), fresh: fresh && opening == nil)
             var job = (number: number, messages: messages, start: start, drawnMs: drawnMs)
+            var jobSent = false
+            var lastDone = Date()
             while true {
-                // The next picture is drawn while the watch unpacks this one: until 1.0.67 it was drawn only after the
-                // watch had it, and the map ran out at speed.
-                let ahead = Task { await self.drawNextPicture(session: session) }
-                let sendBegan = Date()
-                let sent = await self.deliverPicture(job.number, job.messages, start: job.start, session: session)
-                let sentMs = Int(Date().timeIntervalSince(sendBegan) * 1000)
+                // The next picture is drawn and sent while the watch unpacks this one, and waits there (the watch keeps one
+                // waiting): it starts on it the moment this one is done. Until watch 1.0.71 it was sent only after the watch had
+                // this one, so each picture waited for its own transfer and questions, and the map ran out at speed.
+                let drawing = Task { await self.drawNextPicture(session: session) }
+                if !jobSent {
+                    guard await self.watchLink.sendPicture(job.messages, tag: "P\(job.number)") else {
+                        drawing.cancel()
+                        guard session == self.picSession, self.lastImgCoord != nil else { return }
+                        if let n = await drawing.value { self.picPlan?.drop(start: n.start) }
+                        await self.pictureFailed(job.number, start: job.start, session: session, why: "SEND")
+                        return
+                    }
+                }
+                let ahead = await drawing.value
+                guard session == self.picSession, self.lastImgCoord != nil else { return }
+                var aheadSent = false
+                if let ahead { aheadSent = await self.watchLink.sendPicture(ahead.messages, tag: "P\(ahead.number)") }
+                let confirmBegan = Date()
+                let sent = await self.deliverPicture(job.number, job.messages, start: job.start, session: session, isThere: true)
+                let confirmMs = Int(Date().timeIntervalSince(confirmBegan) * 1000)
                 // A new route or setting came in meanwhile: this picture is no longer wanted.
-                guard session == self.picSession, self.lastImgCoord != nil else { ahead.cancel(); return }
+                guard session == self.picSession, self.lastImgCoord != nil else { return }
                 guard sent else {
-                    ahead.cancel()
-                    if let n = await ahead.value { self.picPlan?.drop(start: n.start) }
-                    await self.pictureFailed(job.number, start: job.start, session: session, why: "SEND \(sentMs)ms")
+                    if let ahead { self.picPlan?.drop(start: ahead.start) }
+                    await self.pictureFailed(job.number, start: job.start, session: session, why: "SEND \(confirmMs)ms")
                     return
                 }
                 self.picFirst = false; self.watchMapLoading = false
-                self.picTransferS = min(15, 0.6 * self.picTransferS + 0.4 * (Double(job.drawnMs + sentMs) / 1000))
-                self.watchLink.diag("picture P\(job.number) in \(job.messages.count) messages, drawn \(job.drawnMs) ms, sent \(sentMs) ms")
-                guard let n = await ahead.value, session == self.picSession, self.lastImgCoord != nil else { return }
-                job = n
+                // From one picture done to the next: what the plan must look ahead by.
+                let each = Date().timeIntervalSince(lastDone)
+                lastDone = Date()
+                self.picTransferS = min(15, 0.6 * self.picTransferS + 0.4 * max(Double(job.drawnMs) / 1000, each))
+                self.watchLink.diag("picture P\(job.number) in \(job.messages.count) messages, drawn \(job.drawnMs) ms, done after "
+                                    + String(format: "%.1f s", each) + (jobSent ? " (sent ahead)" : ""))
+                guard let ahead else { return }
+                job = ahead
+                jobSent = aheadSent
             }
         }
     }
