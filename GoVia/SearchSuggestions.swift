@@ -10,10 +10,15 @@ final class SearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterD
         let title: String
         var subtitle: String
         var coordinate: CLLocationCoordinate2D? = nil
-        fileprivate let completion: MKLocalSearchCompletion
+        /// Nil for a place from the downloaded place file (OfflinePlaces), which already has its position.
+        fileprivate let completion: MKLocalSearchCompletion?
     }
 
     @Published private(set) var suggestions: [Suggestion] = []
+    /// Apple's suggestions and the downloaded place file's, joined into `suggestions` by `publish`.
+    private var appleSuggestions: [Suggestion] = []
+    private var offlineSuggestions: [Suggestion] = []
+    private var offlineTask: Task<Void, Never>?
 
     private let completer = MKLocalSearchCompleter()
     private var enrichTask: Task<Void, Never>?
@@ -38,6 +43,23 @@ final class SearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterD
             completer.region = MKCoordinateRegion(center: near, latitudinalMeters: 50_000, longitudinalMeters: 50_000)
         }
         completer.queryFragment = query
+        offlineTask?.cancel()
+        offlineTask = Task { [weak self] in
+            let found = await OfflinePlaces.shared.search(query, near: near, limit: 4)
+            guard let self, !Task.isCancelled else { return }
+            self.offlineSuggestions = found.map {
+                Suggestion(title: $0.name, subtitle: $0.detail, coordinate: $0.coordinate, completion: nil)
+            }
+            self.publish()
+        }
+    }
+
+    /// Places from the place file first (Apple often lacks small Vietnamese shops), then Apple's; at most 8,
+    /// a title Apple also has listed once.
+    private func publish() {
+        let offlineTitles = Set(offlineSuggestions.map { OfflinePlaces.fold($0.title) })
+        let apple = appleSuggestions.filter { !offlineTitles.contains(OfflinePlaces.fold($0.title)) }
+        suggestions = Array((offlineSuggestions.prefix(3) + apple + offlineSuggestions.dropFirst(3)).prefix(8))
     }
 
     func clear() {
@@ -45,6 +67,9 @@ final class SearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterD
         enrichTask = nil
         generation += 1
         completer.cancel()
+        offlineTask?.cancel()
+        appleSuggestions = []
+        offlineSuggestions = []
         suggestions = []
     }
 
@@ -62,10 +87,11 @@ final class SearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterD
 
     /// Turns a suggestion into a place with coordinates.
     func resolve(_ suggestion: Suggestion) async -> Place? {
-        if let coord = suggestion.coordinate, !suggestion.subtitle.isEmpty {
+        if let coord = suggestion.coordinate, !suggestion.subtitle.isEmpty || suggestion.completion == nil {
             return Place(name: suggestion.title, detail: suggestion.subtitle, coordinate: coord)
         }
-        let request = MKLocalSearch.Request(completion: suggestion.completion)
+        guard let completion = suggestion.completion else { return nil }
+        let request = MKLocalSearch.Request(completion: completion)
         guard let item = try? await MKLocalSearch(request: request).start().mapItems.first else { return nil }
         let title = item.name ?? suggestion.title
         let formatted = PlaceSearch.formatAddress(from: item.placemark, excluding: title)
@@ -77,7 +103,7 @@ final class SearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterD
     /// 1) MKLocalSearch(completion:) -> 2) MKLocalSearch(naturalLanguageQuery:) -> 3) CLGeocoder reverse-geocode.
     private func enrichMissingSubtitles(for items: [Suggestion], gen: Int) {
         enrichTask?.cancel()
-        let targets = items.prefix(6).filter { $0.subtitle.isEmpty || $0.coordinate == nil }
+        let targets = items.prefix(6).filter { $0.completion != nil && ($0.subtitle.isEmpty || $0.coordinate == nil) }
         guard !targets.isEmpty else { return }
         let region = completer.region
         let near = lastNear
@@ -86,7 +112,8 @@ final class SearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterD
             for target in targets {
                 if Task.isCancelled { return }
                 var mapItem: MKMapItem?
-                if let r1 = try? await MKLocalSearch(request: MKLocalSearch.Request(completion: target.completion)).start() {
+                if let completion = target.completion,
+                   let r1 = try? await MKLocalSearch(request: MKLocalSearch.Request(completion: completion)).start() {
                     mapItem = r1.mapItems.first
                 }
                 if mapItem == nil {
@@ -116,6 +143,10 @@ final class SearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterD
                     if !addr.isEmpty { self.suggestions[idx].subtitle = addr }
                     self.suggestions[idx].coordinate = coord
                 }
+                if let idx = self.appleSuggestions.firstIndex(where: { $0.id == target.id }) {
+                    if !addr.isEmpty { self.appleSuggestions[idx].subtitle = addr }
+                    self.appleSuggestions[idx].coordinate = coord
+                }
             }
         }
     }
@@ -137,13 +168,17 @@ final class SearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterD
                 }
                 return s
             }
-            self.suggestions = list
+            self.appleSuggestions = list
+            self.publish()
             self.enrichMissingSubtitles(for: list, gen: gen)
         }
     }
 
     nonisolated func completer(_ completer: MKLocalSearchCompleter, didFailWithError error: Error) {
-        Task { @MainActor in self.suggestions = [] }
+        Task { @MainActor in
+            self.appleSuggestions = []
+            self.publish()
+        }
     }
 }
 

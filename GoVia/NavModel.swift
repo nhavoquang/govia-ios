@@ -344,7 +344,17 @@ final class NavModel: ObservableObject {
         errorText = nil
         Task {
             do {
-                results = try await search.search(text, near: near ?? Self.defaultStart)
+                let center = near ?? Self.defaultStart
+                // The downloaded place file (Overture: shops, cafés... OpenStreetMap often lacks) and Photon together;
+                // an address (house number first) is Photon's strength, so it leads then.
+                async let offline = OfflinePlaces.shared.search(text, near: center)
+                var photon: [Place] = []
+                var photonError: Error?
+                do { photon = try await search.search(text, near: center) } catch { photonError = error }
+                let local = await offline
+                let addressFirst = text.trimmingCharacters(in: .whitespaces).first?.isNumber == true
+                results = OfflinePlaces.merge(addressFirst ? [photon, local] : [local, photon])
+                if results.isEmpty, let photonError { throw photonError }
                 if results.isEmpty {
                     results = (try? await search.searchNominatim(text, near: near ?? Self.defaultStart)) ?? []
                 }

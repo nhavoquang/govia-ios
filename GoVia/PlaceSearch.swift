@@ -125,6 +125,8 @@ struct PlaceSearch {
             // Apple's place search knows many shops and cafés that OpenStreetMap does not.
             let apple = nearby(await searchApple(query, near: near))
             if !apple.isEmpty { return apple }
+            let offline = nearby(await OfflinePlaces.shared.search(query, near: near))
+            if !offline.isEmpty { return offline }
             let photon = nearby((try? await search(query, near: near)) ?? [])
             if !photon.isEmpty { return photon }
             let nominatim = nearby((try? await searchNominatim(query, near: near)) ?? [])

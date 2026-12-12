@@ -53,6 +53,9 @@ final class OfflineMapManager: NSObject, ObservableObject {
     struct Manifest: Codable, Equatable {
         let version: String
         let updatedAt: String?
+        /// Overture release the place files were built from; a newer one is downloaded for installed regions.
+        let placesRelease: String?
+        let placesAttribution: String?
         let regions: [RegionInfo]
     }
 
@@ -66,6 +69,9 @@ final class OfflineMapManager: NSObject, ObservableObject {
         let maxLon: Double
         let sizeBytes: Int64
         let url: String
+        /// The region's place-search file (OfflinePlaces); missing in manifests made before it existed.
+        let placesUrl: String?
+        let placesSizeBytes: Int64?
     }
 
     enum RegionState: Equatable {
@@ -86,6 +92,8 @@ final class OfflineMapManager: NSObject, ObservableObject {
 
     private static let preferOfflineKey = "offline.valhalla.preferOffline"
     private static func versionKey(for region: RegionID) -> String { "offline.valhalla.\(region.rawValue).version" }
+    private static func placesKey(for region: RegionID) -> String { "offline.places.\(region.rawValue).release" }
+    private var placesDownloading: Set<RegionID> = []
 
     private var activeTasks: [RegionID: URLSessionDownloadTask] = [:]
     private var taskToRegion: [Int: RegionID] = [:]
@@ -156,6 +164,37 @@ final class OfflineMapManager: NSObject, ObservableObject {
         self.preferOffline = savedPref
         super.init()
         refreshAllStates()
+        // Maps downloaded before place files existed get them too.
+        if RegionID.allCases.contains(where: { Self.isInstalledOnDisk($0) && !OfflinePlaces.isInstalled($0) }) {
+            Task { await fetchCatalog() }
+        }
+    }
+
+    /// Downloads the place file of every installed region that has none or an older one. Quietly: the map works
+    /// without it, and the next catalog check tries again.
+    private func updatePlaces() {
+        guard let manifest = remoteManifest else { return }
+        for region in RegionID.allCases where Self.isInstalledOnDisk(region) && !placesDownloading.contains(region) {
+            guard let info = info(for: region), let urlText = info.placesUrl, let url = URL(string: urlText) else { continue }
+            let release = manifest.placesRelease ?? manifest.version
+            if OfflinePlaces.isInstalled(region), UserDefaults.standard.string(forKey: Self.placesKey(for: region)) == release { continue }
+            placesDownloading.insert(region)
+            Task {
+                defer { placesDownloading.remove(region) }
+                guard let (temp, response) = try? await URLSession.shared.download(from: url),
+                      (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+                let dest = OfflinePlaces.fileURL(for: region)
+                OfflinePlaces.shared.close()
+                try? FileManager.default.createDirectory(at: Self.directoryURL, withIntermediateDirectories: true)
+                try? FileManager.default.removeItem(at: dest)
+                guard (try? FileManager.default.moveItem(at: temp, to: dest)) != nil else { return }
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                var destURL = dest
+                try? destURL.setResourceValues(values)
+                UserDefaults.standard.set(release, forKey: Self.placesKey(for: region))
+            }
+        }
     }
 
     func state(for region: RegionID) -> RegionState {
@@ -207,6 +246,7 @@ final class OfflineMapManager: NSObject, ObservableObject {
             }
             let manifest = try JSONDecoder().decode(Manifest.self, from: data)
             remoteManifest = manifest
+            updatePlaces()
         } catch {
             catalogError = L("Dữ liệu bản đồ đang được chuẩn bị. Vui lòng thử lại sau ít phút.",
                              "Offline map data is being prepared. Please try again shortly.")
@@ -246,6 +286,9 @@ final class OfflineMapManager: NSObject, ObservableObject {
         ValhallaRouter.shared.close()
         try? FileManager.default.removeItem(at: Self.tarURL(for: region))
         UserDefaults.standard.removeObject(forKey: Self.versionKey(for: region))
+        OfflinePlaces.shared.close()
+        try? FileManager.default.removeItem(at: OfflinePlaces.fileURL(for: region))
+        UserDefaults.standard.removeObject(forKey: Self.placesKey(for: region))
         states[region] = .notInstalled
     }
 
@@ -281,6 +324,7 @@ final class OfflineMapManager: NSObject, ObservableObject {
             UserDefaults.standard.set(version, forKey: Self.versionKey(for: region))
             ValhallaRouter.shared.reload()
             refreshState(for: region)
+            updatePlaces()
         } catch {
             states[region] = .failed(L("Lưu bản đồ thất bại. Kiểm tra dung lượng trống trên máy.",
                                        "Could not save map. Please check available device storage."))

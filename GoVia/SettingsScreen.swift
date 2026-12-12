@@ -348,7 +348,8 @@ struct SettingsScreen: View {
         } header: {
             Text(L("Giới thiệu", "About"))
         } footer: {
-            Text(L("Bản đồ © OpenStreetMap · OpenFreeMap · Tìm đường OSRM", "Map © OpenStreetMap · OpenFreeMap · Routing OSRM"))
+            Text(L("Bản đồ © OpenStreetMap · OpenFreeMap · Tìm đường OSRM, Valhalla · Địa điểm © Overture Maps (Meta, Microsoft, Foursquare)",
+                    "Map © OpenStreetMap · OpenFreeMap · Routing OSRM, Valhalla · Places © Overture Maps (Meta, Microsoft, Foursquare)"))
         }
     }
 
@@ -753,7 +754,7 @@ private struct OfflineMapSection: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                     if let info {
-                        Text(OfflineMapManager.formatBytes(info.sizeBytes))
+                        Text(OfflineMapManager.formatBytes(info.sizeBytes + (info.placesSizeBytes ?? 0)))
                             .font(.caption2)
                             .foregroundStyle(.tertiary)
                     }
