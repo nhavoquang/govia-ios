@@ -231,8 +231,9 @@ final class NavModel: ObservableObject {
             // It has the picture that came along with the route; the full one follows on its own.
             if let held = object["p"] as? Int, held > 0 { return }
             if picTask != nil {
-                // Still being drawn, or just sent: that one will do.
-                guard let sentAt = picSendAt, Date().timeIntervalSince(sentAt) > 2.5 else { return }
+                // Still being drawn, or just sent, or still being asked about: that one will do. A `rdy` can come late,
+                // from before the picture's first message reached the page.
+                guard picInWork == 0, let sentAt = picSendAt, Date().timeIntervalSince(sentAt) > 2.5 else { return }
             }
             picWithRoute = false
             lastImgCoord = nil
@@ -512,7 +513,12 @@ final class NavModel: ObservableObject {
                     }
                 }
             } else if acc <= 35 {
-                if acc <= 25 && snap.dist > 22 {
+                // Standing still near the route is GPS noise, not a wrong turn: until 1.0.67 it rerouted every few seconds
+                // at the start, and each new route started the first watch picture over, so the map never came.
+                let standing = speedKmh < 6 && offState == 0 && snap.dist <= 80
+                if standing {
+                    offConsecutive = 0
+                } else if acc <= 25 && snap.dist > 22 {
                     offConsecutive += 1
                     if offConsecutive >= 2 {
                         if offState == 0 {
@@ -589,11 +595,13 @@ final class NavModel: ObservableObject {
                 }
             }
         }
+        // Without a course (standing still) the watch gets the road's direction, as the picture is drawn with it.
+        let watchHeading = lockedHeading ?? (location.course >= 0 && speedKmh >= 1 ? nil : snappedHeadingDeg.map { Int($0.rounded()) % 360 })
         let posPacket = WatchPacker.positionMessage(
             location: location,
             routeId: routeId,
             seq: posSeq,
-            lockedHeading: lockedHeading,
+            lockedHeading: watchHeading,
             off: offState,
             anchor: offState == 1 ? currentAnchor : nil,
             sl: watchSettings.showSpeedLimit ? sl : 0,
@@ -1012,7 +1020,8 @@ final class NavModel: ObservableObject {
             note = watchLink.sentNote
         }
         var silent = 0, again = 0, lost = 0
-        let giveUp = Date().addingTimeInterval(25)
+        // 1.0.66 needed up to 26 s to unpack a picture; 1.0.67 about half that.
+        let giveUp = Date().addingTimeInterval(40)
         while wanted(), Date() < giveUp {
             picReport = nil
             let text = "{\"t\":\"ask\",\"id\":\(number)" + (note.isEmpty ? "" : ",\"m\":\"\(note)\"") + "}"
