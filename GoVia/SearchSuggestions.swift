@@ -59,7 +59,10 @@ final class SearchCompleter: NSObject, ObservableObject, MKLocalSearchCompleterD
     private func publish() {
         let offlineTitles = Set(offlineSuggestions.map { OfflinePlaces.fold($0.title) })
         let apple = appleSuggestions.filter { !offlineTitles.contains(OfflinePlaces.fold($0.title)) }
-        suggestions = Array((offlineSuggestions.prefix(3) + apple + offlineSuggestions.dropFirst(3)).prefix(8))
+        var all: [SearchCompleter.Suggestion] = Array(offlineSuggestions.prefix(3))
+        all += apple
+        all += offlineSuggestions.dropFirst(3)
+        suggestions = Array(all.prefix(8))
     }
 
     func clear() {
