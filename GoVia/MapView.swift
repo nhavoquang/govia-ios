@@ -557,9 +557,12 @@ struct MapView: UIViewRepresentable {
             var all = parent.alternatives.isEmpty ? parent.route : parent.alternatives.flatMap { $0 }
             guard all.count >= 2 else { return }
             needsFit = false
+            // The padding comes on top of the map's content inset (the search bar and the card are in it already):
+            // until December 2026 it repeated them (140 + 300 more), and the route showed as a small squiggle. The card
+            // with the route choices is about 160 pt taller than its inset.
             map.setVisibleCoordinates(&all,
                                       count: UInt(all.count),
-                                      edgePadding: UIEdgeInsets(top: 140, left: 50, bottom: 300, right: 50),
+                                      edgePadding: UIEdgeInsets(top: 40, left: 36, bottom: 170, right: 36),
                                       animated: true)
         }
 
