@@ -255,6 +255,16 @@ final class NavModel: ObservableObject {
         case "pre":
             if let id = object["id"] as? Int, let list = object["m"] as? [Int] { pictureReport(id, state: 0, missing: list) }
         case "st":
+            // Watch 1.0.75 and later add where the time of a finished picture went (k), for the log.
+            if let id = object["id"] as? Int, let k = object["k"] as? String {
+                // "all ms, unpacking ms, writing ms, writes, writes that never answered, times memory ran short"
+                let v = k.split(separator: ",").compactMap { Double($0) }
+                if v.count == 6 {
+                    let s = { (ms: Double) in String(format: "%.1f s", ms / 1000) }
+                    watchLink.diag("watch P\(id): \(s(v[0])) in all, unpack \(s(v[1])), write \(s(v[2])) in \(Int(v[3])) writes"
+                                   + (v[4] > 0 ? ", \(Int(v[4])) hung" : "") + (v[5] > 0 ? ", memory short \(Int(v[5]))x" : ""))
+                }
+            }
             if let id = object["id"] as? Int { pictureReport(id, state: object["e"] as? Int ?? -1, missing: object["m"] as? [Int] ?? []) }
         case "arrived":
             sendStatus = L("Đồng hồ báo đã đến nơi.", "The watch says you have arrived.")
