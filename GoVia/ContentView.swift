@@ -21,7 +21,7 @@ struct ContentView: View {
         ZStack(alignment: .bottom) {
             // The map stays alive under the other tabs, so it keeps its camera and route.
             MapScreen(nav: nav, location: location, keyboardUp: $keyboardUp, openWatch: { tab = .watch },
-                      openSettings: { tab = .settings })
+                      openAppSettings: { tab = .settings })
                 .overlay(alignment: .bottom) {
                     // The watch's map pictures take a while: say so here, so nobody just waits at the watch.
                     if tab == .map && nav.watchMapLoading && !keyboardUp {
@@ -226,7 +226,7 @@ struct MapScreen: View {
     @ObservedObject private var favStore = FavoriteStore.shared
     @Binding var keyboardUp: Bool
     var openWatch: () -> Void
-    var openSettings: () -> Void = {}
+    var openAppSettings: () -> Void = {}
 
     @State private var recenterToken = 0
     @State private var isFollowingUser = false
@@ -691,7 +691,7 @@ struct MapScreen: View {
 
                 // Online, motorbikes are routed as cars: alleys marked "motorcycles only" are left out.
                 if nav.mode == .moto && !ValhallaRouter.shared.isAvailable {
-                    Button(action: openSettings) {
+                    Button(action: openAppSettings) {
                         Label(L("Tải bản đồ offline để xe máy đi được các kiệt, hẻm", "Download the offline map so motorbikes can use alleys"),
                               systemImage: "arrow.down.circle")
                             .font(.caption.weight(.semibold))
